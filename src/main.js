@@ -37,41 +37,67 @@ $('file').onchange = e => { for (const f of e.target.files) add(f); e.target.val
 $('q').onclick = e => { if (e.target.dataset.q) { q = e.target.dataset.q; paint(); } };
 
 /* ---------- camera ---------- */
-let cs = null, rec = null, tick = 0; const cv = $('cam').querySelector('video');
+let cs = null, rec = null, tick = 0, arming = false; const cv = $('cam').querySelector('video');
+const wait = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('time')), ms))]);
+const caps = t => { try { return t.getCapabilities ? t.getCapabilities() : {}; } catch { return {}; } };
+const autoFocus = t => { const f = caps(t).focusMode; return Array.isArray(f) && f.includes('continuous'); };
+const camErr = m => { closeCam(); fail(m); };
+// Lock only the focus. On some phones a manual exposure makes the video very dark, and the white balance lock has no effect.
 async function lock(t) {
-  const c = t.getCapabilities ? t.getCapabilities() : {}, s = t.getSettings(); let n = 0;
-  for (const [mode, val] of [['exposureMode', 'exposureTime'], ['whiteBalanceMode', 'colorTemperature'], ['focusMode', 'focusDistance']]) {
-    if (!Array.isArray(c[mode]) || !c[mode].includes('manual')) continue;
-    const o = { [mode]: 'manual' }; if (c[val] && s[val]) o[val] = s[val]; if (mode === 'exposureMode' && c.iso && s.iso) o.iso = s.iso;
-    if (mode === 'focusMode' && !s.focusDistance) continue;
-    try { await t.applyConstraints({ advanced: [o] }); if (mode !== 'focusMode') n++; } catch { /* the camera keeps automatic control */ }
+  const c = caps(t), s = t.getSettings();
+  if (!Array.isArray(c.focusMode) || !c.focusMode.includes('manual') || !(s.focusDistance > 0) || !(s.focusDistance < 100)) return false;
+  try { await wait(t.applyConstraints({ advanced: [{ focusMode: 'manual', focusDistance: s.focusDistance }] }), 1500); return true; } catch { return false; }
+}
+const ask = v => navigator.mediaDevices.getUserMedia({ audio: false, video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 }, ...v } });
+// Use the main rear lens. Some phones give the ultra-wide lens first. It has a fixed focus and more distortion.
+async function openRear() {
+  let st = await ask({ facingMode: { ideal: 'environment' } });
+  if (autoFocus(st.getVideoTracks()[0])) return st;
+  const now = st.getVideoTracks()[0].getSettings().deviceId;
+  const rear = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput' && d.deviceId !== now && /back|rear|environment/i.test(d.label));
+  for (const d of rear) {
+    st.getTracks().forEach(t => t.stop());
+    try { const s2 = await ask({ deviceId: { exact: d.deviceId } }); if (autoFocus(s2.getVideoTracks()[0])) return s2; s2.getTracks().forEach(t => t.stop()); } catch { /* try the next lens */ }
+    st = null;
   }
-  return n;
+  return st || ask({ facingMode: { ideal: 'environment' } });
 }
 $('openCam').onclick = async () => {
-  fail();
+  fail(); if (cs || arming) return;
+  arming = true; $('openCam').disabled = true;
   try {
     if (!navigator.mediaDevices) throw new Error('This page must be on an HTTPS address to use the camera.');
-    cs = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } } });
-  } catch (e) { return fail(e.name === 'NotAllowedError' ? 'The camera permission is off. Open the site settings in the browser and permit the camera.' : 'The camera did not open. ' + e.message); }
+    cs = await openRear();
+  } catch (e) { return fail(e.name === 'NotAllowedError' ? 'The camera permission is off. Open the site settings in the browser and permit the camera.' : e.name === 'NotReadableError' ? 'The camera is in use. Close the other apps and tabs that use the camera.' : 'The camera did not open. ' + e.message); }
+  finally { arming = false; $('openCam').disabled = false; }
   cv.srcObject = cs; $('cam').hidden = false; $('home').hidden = true; $('lock').textContent = 'Ready'; $('time').textContent = '0:00';
+  try { await cv.play(); } catch (e) { console.warn(e); }
+  cs.getVideoTracks()[0].onended = () => { if (cs) camErr('The camera stopped.'); };
 };
-const closeCam = () => { clearInterval(tick); if (cs) cs.getTracks().forEach(t => t.stop()); cs = rec = null; cv.srcObject = null; $('rec').classList.remove('on'); $('cam').hidden = true; $('home').hidden = false; paint(); };
+const closeCam = () => { clearInterval(tick); if (cs) cs.getTracks().forEach(t => { t.onended = null; t.stop(); }); cs = rec = null; cv.srcObject = null; $('rec').classList.remove('on'); $('cam').hidden = true; $('home').hidden = false; paint(); };
 $('camX').onclick = () => { if (rec) { rec.drop = true; rec.stop(); } else closeCam(); };
-let arming = false;
+function recorder(stream) {
+  const types = ['video/mp4;codecs=avc1.640028', 'video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].filter(m => MediaRecorder.isTypeSupported(m));
+  for (const o of [...types.map(m => ({ mimeType: m, videoBitsPerSecond: 24e6 })), { videoBitsPerSecond: 24e6 }, {}]) {
+    try { const R = new MediaRecorder(stream, o); R.start(1000); return R; } catch (e) { console.warn(o, e); }
+  }
+  throw new Error('This browser cannot record video. Record with the camera app, then use Add files.');
+}
 $('rec').onclick = async () => {
-  if (arming) return;
+  if (arming || !cs) return;
   if (rec) return rec.stop();
-  arming = true; const stream = cs; $('lock').textContent = 'Locking exposure';
-  const n = await lock(stream.getVideoTracks()[0]); arming = false; if (cs !== stream) return;
-  $('lock').textContent = n >= 2 ? 'Exposure locked' : 'Automatic exposure';
-  const type = ['video/mp4;codecs=avc1.640028', 'video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find(m => MediaRecorder.isTypeSupported(m)) || '';
-  const parts = [], R = rec = new MediaRecorder(stream, { ...(type ? { mimeType: type } : {}), videoBitsPerSecond: 24e6 });
-  R.ondataavailable = e => { if (e.data.size) parts.push(e.data); };
-  R.onerror = e => { fail('Recording stopped. ' + ((e.error && e.error.message) || '')); R.drop = true; closeCam(); };
-  R.onstop = () => { const keep = !R.drop && parts.length; closeCam(); if (keep) add(new Blob(parts, { type: R.mimeType || 'video/mp4' }), 'Video ' + nextId); };
-  R.start(1000); $('rec').classList.add('on'); const t0 = performance.now();
-  tick = setInterval(() => { $('time').textContent = clock((performance.now() - t0) / 1000); }, 250);
+  arming = true; const stream = cs; $('lock').textContent = '';
+  try {
+    const f = await lock(stream.getVideoTracks()[0]); if (cs !== stream) return;
+    const parts = [], R = rec = recorder(stream);
+    $('lock').textContent = f ? 'Focus locked' : 'Auto focus';
+    R.ondataavailable = e => { if (e.data.size) parts.push(e.data); };
+    R.onerror = e => { R.drop = true; camErr('Recording stopped. ' + ((e.error && e.error.message) || '')); };
+    R.onstop = () => { const keep = !R.drop && parts.length; closeCam(); if (keep) add(new Blob(parts, { type: R.mimeType || 'video/mp4' }), 'Video ' + nextId); };
+    $('rec').classList.add('on'); const t0 = performance.now();
+    tick = setInterval(() => { $('time').textContent = clock((performance.now() - t0) / 1000); }, 250);
+  } catch (e) { rec = null; camErr(e.message || String(e)); }
+  finally { arming = false; }
 };
 
 /* ---------- make the splat ---------- */
