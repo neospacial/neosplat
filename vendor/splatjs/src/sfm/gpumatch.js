@@ -86,7 +86,13 @@ function getPipeline(device) {
  *  arrays [ia0, ib0, ia1, ib1, ...].
  *  extDevice: a caller-owned GPUDevice (recommended — share it with the
  *  trainer); when omitted a temporary device is created and destroyed. */
-export async function gpuMatchAll(feats, pairs, ratio = 0.8, log = () => {}, extDevice = null, onProgress = null) {
+// neosplat change: opts.work limits the descriptor comparisons in one GPU submit
+// (default 1e9), so that no single dispatch runs for seconds on a phone GPU and
+// trips the driver watchdog. opts.timeoutMs stops a submit that does not finish.
+// If the GPU fails after some pairs, the finished pairs are kept: the returned
+// array has no entry for the rest, and results.failed holds the error.
+export async function gpuMatchAll(feats, pairs, ratio = 0.8, log = () => {}, extDevice = null, onProgress = null, opts = {}) {
+  const WORK = opts.work || 1e9, TIMEOUT = opts.timeoutMs || 120000;
   const t0 = performance.now();
   let device = extDevice, ownDevice = false;
   if (!device) {
@@ -137,12 +143,15 @@ export async function gpuMatchAll(feats, pairs, ratio = 0.8, log = () => {}, ext
   const results = new Array(pairs.length);
   const CHUNK_WORDS = 24_000_000; // 96MB
   let jStart = 0;
+  try {
   while (jStart < jobList.length) {
     let jEnd = jStart, words = 0;
+    let work = 0;
     while (jEnd + 1 < jobList.length + 1 && jEnd < jobList.length) {
       const w = jobList[jEnd].nA * 3 + jobList[jEnd + 1].nA * 3;
-      if (words + w > CHUNK_WORDS && jEnd > jStart) break;
-      words += w;
+      const c = 2 * jobList[jEnd].nA * jobList[jEnd].nB;
+      if ((words + w > CHUNK_WORDS || work + c > WORK) && jEnd > jStart) break;
+      words += w; work += c;
       jEnd += 2; // keep the two jobs of a pair together
     }
     const chunk = jobList.slice(jStart, jEnd);
@@ -174,7 +183,11 @@ export async function gpuMatchAll(feats, pairs, ratio = 0.8, log = () => {}, ext
     pass.end();
     enc.copyBufferToBuffer(outBuf, 0, readBuf, 0, chunkWords * 4);
     device.queue.submit([enc.finish()]);
-    await readBuf.mapAsync(GPUMapMode.READ);
+    let timer;
+    try {
+      await Promise.race([readBuf.mapAsync(GPUMapMode.READ),
+        new Promise((_, no) => { timer = setTimeout(() => no(new Error(`GPU submit took more than ${TIMEOUT / 1000} s`)), TIMEOUT); })]);
+    } catch (e) { outBuf.destroy(); jobBuf.destroy(); readBuf.destroy(); throw e; } finally { clearTimeout(timer); }
     const data = new Uint32Array(readBuf.getMappedRange()).slice();
     readBuf.unmap();
     outBuf.destroy(); jobBuf.destroy(); readBuf.destroy();
@@ -203,6 +216,13 @@ export async function gpuMatchAll(feats, pairs, ratio = 0.8, log = () => {}, ext
     // the UI otherwise sits on the previous beat for the whole matcher (a
     // 250-photo set is 18 k pairs; minutes on a phone GPU)
     if (onProgress) { try { onProgress(jStart >> 1, pairs.length); } catch {} }
+  }
+  } catch (e) {
+    try { descBuf.destroy(); if (ownDevice) device.destroy(); } catch {}
+    if (jStart === 0) throw e;
+    log(`  GPU matcher failed after ${jStart >> 1} of ${pairs.length} pairs (${e.message}) — CPU for the rest`);
+    results.failed = e;
+    return results;
   }
   descBuf.destroy();
   if (ownDevice) device.destroy();
