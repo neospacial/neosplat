@@ -12,3 +12,9 @@
 - `src/sfm/gpumatch.js`: each GPU submit does a maximum of 1,000,000,000 descriptor comparisons (`opts.work`). Before, one submit did up to 96 MB of results, approximately 3 × 10^10 comparisons. On a phone, this long task can stop the GPU. A submit that does not complete in 120 s (`opts.timeoutMs`) is stopped. If the GPU fails after some pairs, the function keeps the finished pairs and gives `results.failed`.
 - `src/sfm/sfm.js`: the CPU matches only the pairs that the GPU did not complete. The CPU matching sends a progress event every 40 pairs. New options: `sfm.gpuMatchWork`, `sfm.gpuMatchTimeoutMs`.
 - The match results do not change. Test: 66 of 66 pairs are identical to the old code (synthetic descriptors, software GPU).
+
+### v0.1.3: GPU loss during the solve
+
+- Phone test (Galaxy Z Flip5, Opera): with 1e9 comparisons in each submit, the GPU was lost after 444 of 3,350 pairs (`VK_ERROR_DEVICE_LOST`). The CPU completed the matching and the solve (100 of 100 cameras, 0.55 px). The training then used the lost device and did not start.
+- `src/sfm/gpumatch.js`: the first submit does 3e7 comparisons (`opts.workStart`). Each next submit is scaled from the measured time to 100 ms (`opts.targetMs`), with a maximum of `opts.work`. The log gives the number of submits and the longest submit time.
+- `src/session.js`: new `_dropLostGpu()`. Before the solve and before `seed()`, a lost device that the session owns is replaced with a new device.
