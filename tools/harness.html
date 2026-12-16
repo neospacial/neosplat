@@ -1,0 +1,8 @@
+<!doctype html><meta charset=utf-8><body><script type=module>
+import {createSession} from '/vendor/splatjs/src/index.js';
+window.logs=[];
+window.load=async(opts)=>{const s=createSession(opts);s.on('log',m=>logs.push(String(m)));const f=[];for(let i=0;i<12;i++){const n=`synthetic_${String(i).padStart(2,'0')}.png`;f.push({name:n,source:await(await fetch('/vendor/splatjs/data/synthetic/'+n)).blob()})}await s.load(f);return s};
+window.solve=async(tier)=>{const {solveTierOpts}=await import('/vendor/splatjs/src/index.js');const s=window.S=await load({maxIters:3000,evalHoldEvery:500,sfm:solveTierOpts(tier)});const t=performance.now();const r=await s.solve();return{tier,sec:(performance.now()-t)/1000,rms:r.rmsBA,npts:r.points.length,fw:s.frames[0].fw,w:640,cams:r.cams.map(c=>({i:c.imgIdx,R:[...c.R],t:[...c.t],f:c.f}))}};
+window.grad=async()=>{const g=await import('/vendor/splatjs/src/gs/gradcheck.js');const o={};for(const [k,f] of [['small',()=>g.gradCheckSmall()],['sh1',()=>g.gradCheckSH(1)],['sh3',()=>g.gradCheckSH(3)],['pose',()=>g.gradCheckPose()]])try{o[k]=await f()}catch(e){o[k]='ERR '+e.message}return JSON.parse(JSON.stringify(o))};
+window.ready=1;
+</script>
