@@ -1,0 +1,652 @@
+<!DOCTYPE html>
+<!-- neosplat device probe v0.0.1. One file, no libraries, no network calls. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<link rel="icon" href="data:,">
+<title>neosplat probe v0.0.1</title>
+<style>
+:root{color-scheme:dark;--ink:#f5f5f5;--dim:#a0a0a5;--line:#2c2c2e;--card:#141416;--acc:#ffd60a;--ok:#32d74b;--bad:#ff6961}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html{background:#000}
+body{margin:0;background:#000;color:var(--ink);font:16px/1.45 -apple-system,system-ui,Roboto,sans-serif;-webkit-text-size-adjust:100%}
+main{max-width:640px;margin:0 auto;padding:calc(20px + env(safe-area-inset-top)) 16px calc(112px + env(safe-area-inset-bottom))}
+h1{font-size:24px;line-height:1.2;margin:0;font-weight:600}
+h1 span{color:var(--dim);font-weight:400;font-size:15px;margin-left:6px}
+.lead{color:var(--dim);margin:8px 0 20px}
+.warn{border:1px solid var(--bad);border-radius:12px;padding:12px 14px;margin:0 0 16px}
+.paths{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:20px}
+.paths div{background:var(--card);border-radius:12px;padding:10px 12px;min-width:0}
+.paths b{display:block;font-size:13px;font-weight:500;color:var(--dim)}
+.paths i{font-style:normal;font-weight:600;font-size:15px;overflow-wrap:anywhere}
+section{border-top:1px solid var(--line);padding:16px 0}
+.head{display:flex;align-items:center;gap:12px}
+.head h2{font-size:17px;font-weight:600;margin:0;flex:1}
+.how{color:var(--dim);margin:4px 0 0;font-size:15px}
+button{font:inherit;font-weight:600;border:0;border-radius:22px;min-height:44px;padding:0 20px;background:var(--acc);color:#000;cursor:pointer;touch-action:manipulation}
+button.alt{background:#2c2c2e;color:var(--ink)}
+button:disabled{opacity:.35;cursor:default}
+button:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.state{margin-top:10px;font-weight:600}
+.state.ok{color:var(--ok)}.state.bad{color:var(--bad)}.state.run{color:var(--acc)}
+.out{margin:8px 0 0;padding:0;list-style:none;font-size:14px;color:#d0d0d4;font-variant-numeric:tabular-nums}
+.out li{padding:3px 0;overflow-wrap:anywhere}
+.pics{display:flex;gap:8px;overflow-x:auto;margin-top:10px}
+.pics:empty{display:none}
+.pics figure{margin:0;flex:0 0 132px}
+.pics img,.pics video{width:132px;height:132px;object-fit:contain;background:#1c1c1e;border-radius:8px;display:block}
+.pics figcaption{font-size:12px;color:var(--dim);margin-top:4px;overflow-wrap:anywhere}
+.bar{position:fixed;left:0;right:0;bottom:0;background:#000;border-top:1px solid var(--line);padding:12px 16px calc(12px + env(safe-area-inset-bottom))}
+.bar div{max-width:608px;margin:0 auto;display:flex;gap:10px;align-items:center}
+.bar button{flex:1;padding:0 10px}
+#toast{font-size:13px;color:var(--dim);max-width:608px;margin:0 auto 8px}
+#toast:empty{display:none}
+#xrui{display:none}
+#xrui:xr-overlay{display:flex;position:fixed;inset:0;align-items:flex-end;justify-content:center;padding:40px 20px;background:transparent}
+#xrmsg{background:rgba(0,0,0,.75);border-radius:14px;padding:12px 18px;font-weight:600;text-align:center}
+</style>
+</head>
+<body>
+<main>
+<h1>neosplat probe<span>v0.0.1</span></h1>
+<p class="lead">Do the tests in order. Then save the ZIP file and send it to Claude. All data stays on this phone until you send it.</p>
+<div id="secure" class="warn" hidden></div>
+<div class="paths">
+<div><b>A. Two cameras</b><i id="pA">Not tested</i></div>
+<div><b>B. Zoom</b><i id="pB">Not tested</i></div>
+<div><b>C. AR camera</b><i id="pC">Not tested</i></div>
+</div>
+<div id="tests"></div>
+</main>
+<div class="bar"><p id="toast" role="status"></p><div><button id="copy" class="alt">Copy report</button><button id="save">Save ZIP</button></div></div>
+<div id="xrui"><div id="xrmsg"></div></div>
+<script>
+'use strict';
+const VERSION = '0.0.1';
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const r = (v, n = 2) => (typeof v === 'number' && isFinite(v)) ? +v.toFixed(n) : null;
+const mean = a => a.length ? a.reduce((s, v) => s + v, 0) / a.length : null;
+const std = a => { if (a.length < 2) return null; const m = mean(a); return Math.sqrt(a.reduce((s, v) => s + (v - m) ** 2, 0) / (a.length - 1)); };
+const pct = (a, p) => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.max(0, Math.round(p * (s.length - 1))))]; };
+const timeout = (p, ms, what) => { let t; return Promise.race([p, new Promise((_, j) => { t = setTimeout(() => j(new Error(what + ' did not answer in ' + ms / 1000 + ' s')), ms); })]).finally(() => clearTimeout(t)); };
+const errText = e => (e && e.name ? e.name + ': ' : '') + (e && e.message ? e.message : String(e));
+const plain = o => { try { return o ? JSON.parse(JSON.stringify(o)) : null; } catch (e) { return null; } };
+
+const report = { tool: 'neosplat-probe', version: VERSION, started: new Date().toISOString(), tests: {} };
+const files = new Map();   // name -> Blob
+const ui = {};
+let busy = false, cams = null;
+const summary = { A: 'Not tested', B: 'Not tested', C: 'Not tested' };
+
+/* ---------- page ---------- */
+const TESTS = [
+  ['system', '1. System', 'Reads the phone model, the GPU limits and the browser functions.', testSystem],
+  ['lenses', '2. Lens list', 'Point the phone at an object with much detail, 1 m away. Hold the phone still.', testLenses],
+  ['dual', '3. Two cameras', 'Keep the same view. The page opens the cameras in pairs.', testDual],
+  ['zoom', '4. Zoom sweep', 'Keep the same view. Put an object with sharp edges 0.5 m away if you can.', testZoom],
+  ['lock', '5. Camera lock', 'Keep the same view. The picture becomes darker for a moment.', testLock],
+  ['motion', '6. Motion sensors', 'Put the phone flat on a table and tap Run. Do not touch it for 8 seconds.', testMotion],
+  ['gpu', '7. GPU speed', 'This test is 40 seconds long. Keep this page open.', testGpu],
+  ['ar', '8. AR camera', 'Tap Run, then move the phone slowly from side to side for 15 seconds.', testAr]
+];
+for (const [id, name, how, fn] of TESTS) {
+  const s = document.createElement('section');
+  const head = document.createElement('div'); head.className = 'head';
+  const h = document.createElement('h2'); h.textContent = name;
+  const b = document.createElement('button'); b.textContent = 'Run'; b.setAttribute('aria-label', 'Run test ' + name);
+  head.append(h, b);
+  const p = document.createElement('p'); p.className = 'how'; p.textContent = how;
+  const st = document.createElement('div'); st.className = 'state'; st.setAttribute('role', 'status');
+  const out = document.createElement('ul'); out.className = 'out';
+  const pics = document.createElement('div'); pics.className = 'pics';
+  s.append(head, p, st, out, pics); $('tests').append(s);
+  ui[id] = { btn: b, state: st, out, pics };
+  b.addEventListener('click', () => run(id, fn));
+}
+function setState(id, cls, text) { ui[id].state.className = 'state ' + cls; ui[id].state.textContent = text; }
+function line(id, text) { const li = document.createElement('li'); li.textContent = text; ui[id].out.append(li); }
+function pic(id, blob, cap) {
+  const f = document.createElement('figure'), i = new Image(), c = document.createElement('figcaption');
+  i.src = URL.createObjectURL(blob); i.alt = cap; c.textContent = cap; f.append(i, c); ui[id].pics.append(f);
+}
+function paint() { $('pA').textContent = summary.A; $('pB').textContent = summary.B; $('pC').textContent = summary.C; }
+let wake = null;
+async function run(id, fn) {
+  if (busy) return;
+  busy = true;
+  for (const k in ui) ui[k].btn.disabled = true;
+  for (const n of [...files.keys()]) if (n.startsWith(id + '/')) files.delete(n);
+  for (const im of ui[id].pics.querySelectorAll('img')) URL.revokeObjectURL(im.src);
+  ui[id].out.textContent = ''; ui[id].pics.textContent = '';
+  setState(id, 'run', 'In progress');
+  const rec = { at: new Date().toISOString() };
+  report.tests[id] = rec;
+  // The AR request must be the first call after the tap, so do not wait for the wake lock.
+  if (navigator.wakeLock) navigator.wakeLock.request('screen').then(w => { if (busy) wake = w; else w.release(); }).catch(() => {});
+  try {
+    const res = await fn(rec);
+    rec.pass = res.ok; rec.result = res.text;
+    setState(id, res.ok ? 'ok' : 'bad', res.text);
+  } catch (e) {
+    rec.pass = false; rec.error = errText(e);
+    setState(id, 'bad', 'Test stopped. ' + errText(e));
+  }
+  if (wake) { wake.release().catch(() => {}); wake = null; }
+  busy = false; ui[id].btn.textContent = 'Run again';
+  for (const k in ui) ui[k].btn.disabled = false;
+  paint();
+}
+if (!window.isSecureContext) {
+  $('secure').hidden = false;
+  $('secure').textContent = 'This page is not secure, so the cameras and sensors will not operate. Put the file on an HTTPS page, such as GitHub Pages, and open it there.';
+}
+
+/* ---------- camera helpers ---------- */
+function needCam() { if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('This page has no camera access. Use an HTTPS page.'); }
+const stop = s => { if (s) s.getTracks().forEach(t => t.stop()); };
+async function open(constraint) { return timeout(navigator.mediaDevices.getUserMedia({ audio: false, video: constraint }), 15000, 'The camera'); }
+async function attach(stream, id, cap) {
+  const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.autoplay = true; v.srcObject = stream;
+  const f = document.createElement('figure'), c = document.createElement('figcaption'); c.textContent = cap || ''; f.append(v, c); ui[id].pics.prepend(f);
+  // Chrome can slow a video that is not on the screen, so keep the live videos in view.
+  ui[id].pics.scrollLeft = 0; ui[id].pics.scrollIntoView({ block: 'center' });
+  v._fig = f;
+  await timeout(v.play(), 8000, 'The video').catch(e => { v._err = errText(e); });
+  return v;
+}
+function detach(v) { if (v) { v.srcObject = null; if (v._fig) v._fig.remove(); } }
+async function grab(v, name, q = 0.9) {
+  if (!v.videoWidth) throw new Error('The camera gave no picture');
+  const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight;
+  c.getContext('2d').drawImage(v, 0, 0);
+  const b = await new Promise(res => c.toBlob(res, 'image/jpeg', q));
+  if (b && name) files.set(name, b);
+  return b;
+}
+const tc = document.createElement('canvas'); tc.width = 64; tc.height = 48;
+const tx = tc.getContext('2d', { willReadFrequently: true });
+function gray(v) {
+  if (!v.videoWidth) return null;
+  tx.drawImage(v, 0, 0, 64, 48); const d = tx.getImageData(0, 0, 64, 48).data, g = new Float32Array(3072);
+  for (let i = 0; i < 3072; i++) g[i] = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2];
+  return g;
+}
+function corr(a, b) {
+  if (!a || !b) return null; const ma = mean([...a]), mb = mean([...b]); let s = 0, x = 0, y = 0;
+  for (let i = 0; i < a.length; i++) { const p = a[i] - ma, q = b[i] - mb; s += p * q; x += p * p; y += q * q; }
+  return x && y ? s / Math.sqrt(x * y) : null;
+}
+function facing(label, caps) {
+  const f = caps && caps.facingMode && caps.facingMode.length ? caps.facingMode[0] : '';
+  if (f === 'user' || /front|user|selfie/i.test(label)) return 'front';
+  if (f === 'environment' || /back|rear|environment/i.test(label)) return 'rear';
+  return 'unknown';
+}
+async function listCams() {
+  needCam();
+  stop(await open({ facingMode: 'environment' }));
+  const d = (await navigator.mediaDevices.enumerateDevices()).filter(x => x.kind === 'videoinput');
+  return d.map((x, i) => ({ n: i, id: x.deviceId, label: x.label || 'camera ' + i, group: x.groupId ? x.groupId.slice(0, 8) : '', face: facing(x.label, null) }));
+}
+async function rearConstraint() {
+  if (!cams) cams = await listCams();
+  return { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } };
+}
+
+/* ---------- 1. system ---------- */
+async function testSystem(rec) {
+  const id = 'system', n = navigator;
+  rec.userAgent = n.userAgent;
+  if (n.userAgentData) { try { rec.uaData = plain(await n.userAgentData.getHighEntropyValues(['model', 'platform', 'platformVersion', 'architecture', 'fullVersionList'])); } catch (e) { rec.uaError = errText(e); } }
+  Object.assign(rec, {
+    secure: window.isSecureContext, protocol: location.protocol, crossOriginIsolated: window.crossOriginIsolated === true,
+    cores: n.hardwareConcurrency || null, memoryGB: n.deviceMemory || null,
+    screen: [screen.width, screen.height, window.devicePixelRatio],
+    trackProcessor: 'MediaStreamTrackProcessor' in window, frameCallback: 'requestVideoFrameCallback' in HTMLVideoElement.prototype,
+    imageCapture: 'ImageCapture' in window, videoDecoder: 'VideoDecoder' in window, videoEncoder: 'VideoEncoder' in window,
+    browserFiles: !!(n.storage && n.storage.getDirectory), gyroscopeApi: 'Gyroscope' in window, webxr: !!n.xr
+  });
+  if (n.storage && n.storage.estimate) { const e = await n.storage.estimate().catch(() => null); if (e) rec.storageGB = r(e.quota / 1e9, 1); }
+  if (n.xr) rec.arSupported = await timeout(n.xr.isSessionSupported('immersive-ar'), 5000, 'WebXR').catch(e => errText(e));
+  let gpuText = 'not available';
+  rec.webgpu = false;
+  if (n.gpu) {
+    const a = await n.gpu.requestAdapter({ powerPreference: 'high-performance' }).catch(e => { rec.gpuError = errText(e); return null; });
+    if (a) {
+      rec.webgpu = true;
+      const i = a.info || {}; rec.gpu = { vendor: i.vendor, architecture: i.architecture, device: i.device, description: i.description, fallback: !!(a.isFallbackAdapter || i.isFallbackAdapter) };
+      rec.gpuFeatures = [...a.features];
+      rec.gpuLimits = {};
+      for (const k of ['maxBufferSize', 'maxStorageBufferBindingSize', 'maxStorageBuffersPerShaderStage', 'maxComputeWorkgroupStorageSize', 'maxComputeInvocationsPerWorkgroup', 'maxComputeWorkgroupSizeX', 'maxTextureDimension2D']) rec.gpuLimits[k] = a.limits[k];
+      gpuText = [i.vendor, i.architecture].filter(Boolean).join(' ') || 'available';
+    }
+  }
+  const m = rec.uaData && rec.uaData.model;
+  line(id, 'Phone: ' + (m || 'model is not given') + (rec.uaData ? ', ' + rec.uaData.platform + ' ' + rec.uaData.platformVersion : ''));
+  line(id, 'WebGPU: ' + gpuText);
+  if (rec.gpuLimits) line(id, 'Largest GPU buffer: ' + Math.round(rec.gpuLimits.maxStorageBufferBindingSize / 1048576) + ' MB, ' + rec.gpuLimits.maxStorageBuffersPerShaderStage + ' buffers for each shader');
+  line(id, 'Processor cores: ' + rec.cores + ', memory class: ' + (rec.memoryGB ? rec.memoryGB + ' GB' : 'not given'));
+  line(id, 'AR session: ' + (rec.arSupported === true ? 'available' : 'not available'));
+  const ok = rec.secure && rec.webgpu;
+  return { ok, text: ok ? 'This phone can run the trainer code' : !rec.secure ? 'The page is not secure' : 'WebGPU is not available. Training must run on the PC.' };
+}
+
+/* ---------- 2. lenses ---------- */
+async function testLenses(rec) {
+  const id = 'lenses';
+  cams = await listCams(); rec.cameras = [];
+  for (const c of cams) {
+    setState(id, 'run', 'Camera ' + (c.n + 1) + ' of ' + cams.length);
+    const o = { n: c.n, label: c.label, group: c.group }; rec.cameras.push(o);
+    let s = null, v = null;
+    try {
+      s = await open({ deviceId: { exact: c.id }, width: { ideal: 3840 }, height: { ideal: 2160 } });
+      const t = s.getVideoTracks()[0];
+      o.capabilities = plain(t.getCapabilities ? t.getCapabilities() : null);
+      c.face = facing(c.label, o.capabilities); o.facing = c.face;
+      v = await attach(s, id, c.label); await sleep(1500);
+      o.settings = plain(t.getSettings()); delete o.settings.deviceId; if (o.capabilities) delete o.capabilities.deviceId;
+      o.video = [v.videoWidth, v.videoHeight];
+      const b = await grab(v, `${id}/camera-${c.n}-video.jpg`); pic(id, b, `${c.n}: ${c.face}, ${v.videoWidth} × ${v.videoHeight}`);
+      if (window.ImageCapture && c.face !== 'front') {
+        try {
+          const ph = await timeout(new ImageCapture(t).takePhoto(), 9000, 'The photo'); files.set(`${id}/camera-${c.n}-photo.jpg`, ph);
+          const im = await createImageBitmap(ph); o.photo = [im.width, im.height]; im.close();
+        } catch (e) { o.photoError = errText(e); }
+      }
+      line(id, `Camera ${c.n}, ${c.face}: video ${o.video.join(' × ')}` + (o.photo ? `, photo ${o.photo.join(' × ')}` : '') + (o.capabilities && o.capabilities.zoom ? `, zoom ${r(o.capabilities.zoom.min)} to ${r(o.capabilities.zoom.max)}` : ''));
+    } catch (e) { o.error = errText(e); line(id, `Camera ${c.n} (${c.label}) did not open. ${o.error}`); }
+    finally { detach(v); stop(s); await sleep(400); }
+  }
+  const rear = cams.filter(c => c.face !== 'front').length;
+  rec.rearCount = rear;
+  return { ok: rear >= 2, text: rear >= 2 ? `The page can select ${rear} rear cameras` : 'The page can select only ' + rear + ' rear camera' };
+}
+
+/* ---------- 3. two cameras ---------- */
+function watch(v, t) {
+  const w = { frames: [], events: [], on: true }, t0 = performance.now();
+  for (const e of ['mute', 'unmute', 'ended']) t.addEventListener(e, () => { if (w.on) w.events.push([r(performance.now() - t0, 0), e]); });
+  if (v.requestVideoFrameCallback) {
+    const f = (now, m) => { if (!w.on) return; w.frames.push({ now, cap: m.captureTime ?? null, media: m.mediaTime }); v.requestVideoFrameCallback(f); };
+    v.requestVideoFrameCallback(f);
+  }
+  return w;
+}
+async function pairRun(a, b, W, H, keep) {
+  const id = 'dual', o = { cameras: [a.n, b.n], labels: [a.label, b.label], facing: [a.face, b.face], asked: [W, H] };
+  let sa, sb, va, vb, wa, wb;
+  const c = x => ({ deviceId: { exact: x.id }, width: { ideal: W }, height: { ideal: H }, frameRate: { ideal: 30 } });
+  try {
+    sa = await open(c(a)); const ta = sa.getVideoTracks()[0]; va = await attach(sa, id, 'Camera ' + a.n); wa = watch(va, ta); await sleep(800);
+    sb = await open(c(b)); const tb = sb.getVideoTracks()[0]; vb = await attach(sb, id, 'Camera ' + b.n); wb = watch(vb, tb);
+    const start = performance.now(); await sleep(2000);
+    const a1 = gray(va), b1 = gray(vb); await sleep(2000);
+    const end = performance.now(), sec = (end - start - 1000) / 1000;
+    const late = w => w.frames.filter(f => f.now > start + 1000 && f.now <= end);
+    const la = late(wa), lb = late(wb);
+    o.sizes = [[va.videoWidth, va.videoHeight], [vb.videoWidth, vb.videoHeight]];
+    o.fps = [r(la.length / sec, 1), r(lb.length / sec, 1)];
+    o.live = [ta.readyState === 'live' && !ta.muted, tb.readyState === 'live' && !tb.muted];
+    o.events = [wa.events, wb.events];
+    o.similarity = r(corr(a1, b1), 3);
+    const ca = la.map(f => f.cap).filter(x => x != null), cb = lb.map(f => f.cap).filter(x => x != null);
+    o.captureTime = ca.length > 5 && cb.length > 5;
+    if (o.captureTime) {
+      const d = ca.map(t => cb.reduce((m, u) => Math.abs(u - t) < Math.abs(m) ? u - t : m, 1e9));
+      o.offsetMs = { median: r(pct(d, .5)), p5: r(pct(d, .05)), p95: r(pct(d, .95)) };
+      o.intervalMs = [ca, cb].map(q => { const g = q.slice(1).map((t, i) => t - q[i]); return { median: r(pct(g, .5)), std: r(std(g)) }; });
+    }
+    o.pass = o.live[0] && o.live[1] && Math.min(...o.fps) >= 15 && (o.similarity === null || o.similarity < 0.97);
+    if (keep && va.videoWidth && vb.videoWidth) for (const [v, k] of [[va, a], [vb, b]]) {
+      const bl = await grab(v, `${id}/pair-${a.n}-${b.n}-${W}-camera-${k.n}.jpg`); pic(id, bl, `Pair ${a.n}+${b.n}, camera ${k.n}`);
+    }
+  } catch (e) { o.error = errText(e); o.pass = false; if (sa) o.firstStillLive = sa.getVideoTracks()[0].readyState === 'live'; }
+  finally { if (wa) wa.on = false; if (wb) wb.on = false; detach(va); detach(vb); stop(sa); stop(sb); await sleep(600); }
+  return o;
+}
+function pairLine(o) {
+  return `Cameras ${o.cameras.join(' + ')} (${o.facing.join(', ')}) at ${o.asked[0]} px: ` + (o.error ? 'did not open. ' + o.error : `${o.fps.join(' and ')} frames each second` + (o.offsetMs ? `, time offset ${o.offsetMs.median} ms` : '') + (o.live.includes(false) ? ', one camera stopped' : '') + (o.similarity >= 0.97 ? ', same view from the two cameras' : ''));
+}
+async function testDual(rec) {
+  const id = 'dual'; if (!cams) cams = await listCams();
+  const rear = cams.filter(c => c.face !== 'front'), front = cams.filter(c => c.face === 'front');
+  rec.pairs = [];
+  const todo = [];
+  for (let i = 0; i < rear.length; i++) for (let j = i + 1; j < rear.length; j++) todo.push([rear[i], rear[j], true]);
+  todo.length = Math.min(todo.length, 10);
+  if (rear[0] && front[0]) todo.push([rear[0], front[0], false]);
+  if (!todo.length) { summary.A = 'No'; return { ok: false, text: 'This phone shows only one camera to the page' }; }
+  let best = null;
+  for (const [a, b, isRear] of todo) {
+    setState(id, 'run', `Cameras ${a.n} and ${b.n}`);
+    let o = await pairRun(a, b, 1280, 720, isRear);
+    if (o.error) { const q = await pairRun(b, a, 1280, 720, isRear); q.reversed = true; if (!q.error) o = q; else rec.pairs.push(q); }
+    o.rear = isRear; rec.pairs.push(o); line(id, pairLine(o));
+    if (o.pass && isRear && !best) best = [a, b];
+  }
+  if (best) {
+    setState(id, 'run', 'Larger images');
+    const o = await pairRun(best[0], best[1], 1920, 1080, true); o.rear = true; rec.pairs.push(o); line(id, pairLine(o));
+  }
+  const mixed = rec.pairs.some(p => !p.rear && p.pass);
+  summary.A = best ? 'Yes' : 'No';
+  return { ok: !!best, text: best ? `Two rear cameras operate together (${best[0].n} and ${best[1].n})` : rear.length < 2 ? 'The page cannot select two rear cameras.' + (mixed ? ' Front and rear operate together.' : '') : 'Two rear cameras do not operate together.' + (mixed ? ' Front and rear operate together.' : '') };
+}
+
+/* ---------- 4. zoom ---------- */
+async function testZoom(rec) {
+  const id = 'zoom'; let s, v;
+  try {
+    s = await open(await rearConstraint()); const t = s.getVideoTracks()[0], caps = t.getCapabilities ? t.getCapabilities() : {};
+    rec.label = t.label; rec.range = plain(caps.zoom) || null; rec.steps = [];
+    if (!caps.zoom) { summary.B = 'No'; return { ok: false, text: 'This camera has no zoom control' }; }
+    v = await attach(s, id, 'Live');
+    const { min, max } = caps.zoom, list = [...new Set([min, 0.6, 1, 1.5, 2, 2.5, 3, 4, 5, 8, 10].filter(z => z >= min && z <= max))].sort((a, b) => a - b);
+    for (const z of list) {
+      setState(id, 'run', 'Zoom ' + r(z) + '×');
+      const o = { asked: r(z, 3) }; rec.steps.push(o);
+      try {
+        await t.applyConstraints({ advanced: [{ zoom: z }] }); await sleep(1300);
+        const q = t.getSettings(); o.got = r(q.zoom, 3); o.focusDistance = q.focusDistance ?? null; o.iso = q.iso ?? null; o.exposureTime = q.exposureTime ?? null;
+        pic(id, await grab(v, `${id}/zoom-${String(r(z, 2)).replace('.', '_')}.jpg`), r(z) + '×');
+      } catch (e) { o.error = errText(e); }
+    }
+    const ok = rec.steps.filter(o => !o.error && Math.abs((o.got ?? -9) - o.asked) < 0.11).length;
+    line(id, `Zoom range ${r(min)} to ${r(max)}. ${ok} of ${list.length} values operated.`);
+    line(id, 'Claude must examine the pictures to see if the lens changes.');
+    summary.B = ok > 1 ? r(min) + '× to ' + r(max) + '×' : 'No';
+    return { ok: ok > 1, text: ok > 1 ? 'Zoom operates. The pictures are in the ZIP file.' : 'Zoom does not operate' };
+  } finally { detach(v); stop(s); }
+}
+
+/* ---------- 5. lock ---------- */
+async function testLock(rec) {
+  const id = 'lock'; let s, v;
+  try {
+    s = await open(await rearConstraint()); const t = s.getVideoTracks()[0], caps = t.getCapabilities ? t.getCapabilities() : {};
+    v = await attach(s, id, 'Live'); await sleep(1800);
+    const get = () => { const q = t.getSettings(), o = {}; for (const k of ['exposureMode', 'exposureTime', 'iso', 'focusMode', 'focusDistance', 'whiteBalanceMode', 'colorTemperature']) if (q[k] !== undefined) o[k] = q[k]; return o; };
+    const light = () => { const g = gray(v); return g ? r(mean([...g]), 1) : null; };
+    rec.capabilities = {}; for (const k of ['exposureMode', 'exposureTime', 'iso', 'focusMode', 'focusDistance', 'whiteBalanceMode', 'colorTemperature']) if (caps[k] !== undefined) rec.capabilities[k] = plain(caps[k]);
+    const before = rec.before = get(); rec.lightBefore = light(); rec.tries = [];
+    const set = async (name, c) => {
+      const o = { name, asked: c }; rec.tries.push(o);
+      try { await t.applyConstraints({ advanced: [c] }); await sleep(900); o.after = get(); o.light = light(); o.ok = Object.entries(c).every(([k, x]) => typeof x === 'number' ? Math.abs(t.getSettings()[k] - x) <= Math.max(Math.abs(x) * 0.1, 0.02) : t.getSettings()[k] === x); }
+      catch (e) { o.error = errText(e); o.ok = false; }
+      return o;
+    };
+    const has = (k, x) => Array.isArray(caps[k]) && caps[k].includes(x);
+    const row = {};
+    if (has('whiteBalanceMode', 'manual')) row['White balance'] = (await set('white balance', { whiteBalanceMode: 'manual', ...(before.colorTemperature ? { colorTemperature: before.colorTemperature } : {}) })).ok;
+    if (has('focusMode', 'manual')) row['Focus'] = (await set('focus', { focusMode: 'manual', ...(before.focusDistance ? { focusDistance: before.focusDistance } : {}) })).ok;
+    if (has('exposureMode', 'manual')) {
+      row['Exposure'] = (await set('exposure hold', { exposureMode: 'manual' })).ok;
+      if (caps.exposureTime) {
+        // The unit is 100 microseconds. 20 is 1/500 s.
+        const want = Math.min(caps.exposureTime.max, Math.max(caps.exposureTime.min, 20));
+        const o = await set('short exposure', { exposureMode: 'manual', exposureTime: want, ...(before.iso ? { iso: before.iso } : {}) });
+        row['Short exposure (1/500 s)'] = o.ok; rec.lightShort = o.light;
+      }
+    }
+    for (const k of ['White balance', 'Focus', 'Exposure', 'Short exposure (1/500 s)']) line(id, k + ': ' + (row[k] === true ? 'can be set' : row[k] === false ? 'did not keep the value' : 'no control'));
+    if (rec.lightShort != null) line(id, `Picture brightness: ${rec.lightBefore} before, ${rec.lightShort} with the short exposure`);
+    rec.row = row;
+    const ok = row['White balance'] === true && row['Exposure'] === true;
+    return { ok, text: ok ? 'The camera can be locked' : 'The camera cannot be fully locked. The trainer must correct brightness.' };
+  } finally { detach(v); stop(s); }
+}
+
+/* ---------- 6. motion ---------- */
+async function testMotion(rec) {
+  const id = 'motion';
+  if (!('DeviceMotionEvent' in window)) return { ok: false, text: 'This browser has no motion data' };
+  // Some browsers answer "denied" but still give data, so log in all cases.
+  if (typeof DeviceMotionEvent.requestPermission === 'function') rec.permission = await DeviceMotionEvent.requestPermission().catch(errText);
+  const m = [], o = [];
+  const fm = e => { const a = e.accelerationIncludingGravity || {}, g = e.rotationRate || {}; m.push([performance.now(), e.timeStamp, e.interval, a.x, a.y, a.z, g.alpha, g.beta, g.gamma]); };
+  const fo = e => o.push([performance.now(), e.alpha, e.beta, e.gamma]);
+  await sleep(1000);   // The tap moves the phone, so wait before the log starts.
+  addEventListener('devicemotion', fm); addEventListener('deviceorientation', fo);
+  for (let i = 8; i > 0; i--) { setState(id, 'run', i + ' seconds'); await sleep(1000); }
+  removeEventListener('devicemotion', fm); removeEventListener('deviceorientation', fo);
+  files.set(id + '/motion.csv', new Blob(['now,timeStamp,interval,ax,ay,az,ralpha,rbeta,rgamma\n' + m.map(q => q.map(x => x ?? '').join(',')).join('\n')], { type: 'text/csv' }));
+  files.set(id + '/orientation.csv', new Blob(['now,alpha,beta,gamma\n' + o.map(q => q.map(x => x ?? '').join(',')).join('\n')], { type: 'text/csv' }));
+  const col = i => m.map(q => q[i]).filter(x => typeof x === 'number');
+  rec.samples = m.length; rec.orientationSamples = o.length;
+  if (m.length < 5 || !col(3).length) return { ok: false, text: 'The phone gave no motion data.' + (rec.permission && rec.permission !== 'granted' ? ' Permission: ' + rec.permission + '. Open the site settings in Chrome and permit Motion sensors.' : '') };
+  const ts = col(1), d = ts.slice(1).map((t, i) => t - ts[i]);
+  rec.hz = r((ts.length - 1) / ((ts.at(-1) - ts[0]) / 1000), 1);
+  rec.intervalMs = { event: m[0][2], median: r(pct(d, .5)), p95: r(pct(d, .95)), max: r(Math.max(...d)) };
+  rec.accelMean = [3, 4, 5].map(i => r(mean(col(i)), 4)); rec.accelStd = [3, 4, 5].map(i => r(std(col(i)), 4));
+  rec.gravity = r(Math.hypot(...rec.accelMean), 4);
+  rec.gyroMean = [6, 7, 8].map(i => r(mean(col(i)), 4)); rec.gyroStd = [6, 7, 8].map(i => r(std(col(i)), 4));
+  const hasGyro = col(6).length > 5;
+  line(id, `Rate: ${rec.hz} samples each second, longest gap ${rec.intervalMs.max} ms`);
+  line(id, `Gravity: ${rec.gravity} m/s²`);
+  line(id, hasGyro ? `Gyroscope drift: ${rec.gyroMean.map(x => r(x, 3)).join(', ')} °/s` : 'No gyroscope data');
+  const ok = rec.hz >= 50 && hasGyro;
+  return { ok, text: ok ? 'Motion sensors are sufficient' : !hasGyro ? 'The gyroscope gave no data' : 'The sensor rate is low' };
+}
+
+/* ---------- 7. gpu ---------- */
+const SPLAT_WGSL = `
+struct U { w:u32, h:u32, n:u32, f:u32 };
+@group(0) @binding(0) var<uniform> u:U;
+@group(0) @binding(1) var<storage,read> s:array<vec4f>;
+@group(0) @binding(2) var<storage,read_write> o:array<u32>;
+@compute @workgroup_size(16,16)
+fn main(@builtin(global_invocation_id) g:vec3u, @builtin(workgroup_id) t:vec3u){
+  if (g.x>=u.w || g.y>=u.h) { return; }
+  let p = vec2f(g.xy%vec2u(16u)) ;
+  let base = (t.x*131u + t.y*7919u + u.f*17u);
+  var c = vec3f(0.0); var a = 1.0;
+  for (var i=0u;i<u.n;i++){
+    let k = ((base+i*37u)&32767u)*3u;
+    let q = s[k]; let m = s[k+1u]; let col = s[k+2u];
+    let d = p - q.xy;
+    let e = m.x*d.x*d.x + 2.0*m.y*d.x*d.y + m.z*d.y*d.y;
+    let w = col.w*exp(-0.5*e);
+    c += a*w*col.xyz; a *= 1.0-w;
+  }
+  o[g.y*u.w+g.x] = pack4x8unorm(vec4f(c,a));
+}`;
+const ATOMIC_WGSL = `
+@group(0) @binding(0) var<storage,read_write> a:array<atomic<i32>>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) g:vec3u){
+  var h = g.x*1664525u + g.y*22695477u + 1013904223u;
+  for (var i=0u;i<32u;i++){ h = h*1664525u+1013904223u; atomicAdd(&a[(h>>8u)&1048575u], i32(i)); }
+}`;
+async function testGpu(rec) {
+  const id = 'gpu'; if (!navigator.gpu) return { ok: false, text: 'WebGPU is not available' };
+  const ad = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }); if (!ad) return { ok: false, text: 'WebGPU gave no adapter' };
+  const L = ad.limits, dev = await ad.requestDevice({ requiredLimits: { maxBufferSize: L.maxBufferSize, maxStorageBufferBindingSize: L.maxStorageBufferBindingSize } });
+  let lost = null; const errs = []; dev.lost.then(i => { lost = i.reason + ' ' + i.message; }); dev.addEventListener('uncapturederror', e => errs.push(e.error.message));
+  const all = [], buf = (size, usage) => { const b = dev.createBuffer({ size, usage }); all.push(b); return b; };
+  try {
+    const W = 960, H = 720, N = 32768, SU = GPUBufferUsage.STORAGE, CD = GPUBufferUsage.COPY_DST;
+    const data = new Float32Array(N * 12); let z = 7; const rnd = () => (z = (z * 16807) % 2147483647) / 2147483647;
+    for (let i = 0; i < N; i++) data.set([rnd() * 16, rnd() * 16, 0, 0, .02 + rnd() * .2, rnd() * .02, .02 + rnd() * .2, 0, rnd(), rnd(), rnd(), .02 + rnd() * .2], i * 12);
+    const sb = buf(data.byteLength, SU | CD), ob = buf(W * H * 4, SU), ub = buf(16, GPUBufferUsage.UNIFORM | CD), ab = buf(4194304, SU);
+    dev.queue.writeBuffer(sb, 0, data);
+    const mk = async code => dev.createComputePipelineAsync({ layout: 'auto', compute: { module: dev.createShaderModule({ code }), entryPoint: 'main' } });
+    const P = await timeout(mk(SPLAT_WGSL), 20000, 'The GPU'), A = await timeout(mk(ATOMIC_WGSL), 20000, 'The GPU');
+    const bg = (p, bs) => dev.createBindGroup({ layout: p.getBindGroupLayout(0), entries: bs.map((b, i) => ({ binding: i, resource: { buffer: b } })) });
+    const gP = bg(P, [ub, sb, ob]), gA = bg(A, [ab]);
+    let fr = 0;
+    const go = async (p, g, x, y, times, n) => {
+      dev.queue.writeBuffer(ub, 0, new Uint32Array([W, H, n || 1, fr++]));
+      const t = performance.now(), e = dev.createCommandEncoder(), c = e.beginComputePass(); c.setPipeline(p); c.setBindGroup(0, g);
+      for (let i = 0; i < times; i++) c.dispatchWorkgroups(x, y); c.end(); dev.queue.submit([e.finish()]);
+      await timeout(dev.queue.onSubmittedWorkDone(), 30000, 'The GPU'); if (lost) throw new Error('The GPU stopped: ' + lost); return performance.now() - t;
+    };
+    const px = W * H; let n = 8, ms = 0;
+    await go(P, gP, W / 16, H / 16, 1, 1);
+    for (;;) { ms = await go(P, gP, W / 16, H / 16, 1, n); if (ms > 25 || n >= 512) break; n *= 2; }
+    rec.blendsPerPixel = n; const runs = [];
+    for (let i = 0; i < 12; i++) runs.push(await go(P, gP, W / 16, H / 16, 1, n));
+    rec.blendMs = { median: r(pct(runs, .5)), p95: r(pct(runs, .95)) };
+    const rate = px * n / (pct(runs, .5) / 1000); rec.blendsPerSecond = Math.round(rate);
+    const at = []; for (let i = 0; i < 6; i++) at.push(await go(A, gA, 1024, 1, 1)); rec.atomicAddsPerSecond = Math.round(1024 * 64 * 32 / (pct(at, .5) / 1000));
+    line(id, `Splat blend rate: ${r(rate / 1e9, 2)} billion each second`);
+    line(id, `Gradient add rate: ${r(rec.atomicAddsPerSecond / 1e6, 0)} million each second`);
+    // Estimate: 40 blends for each pixel, and a training step costs about 3 forward draws.
+    rec.estimateStepsPerSecond = { px960: r(rate / (px * 40 * 3), 2), px640: r(rate / (640 * 480 * 40 * 3), 2) };
+    rec.heat = []; const T = 30000, t0 = performance.now(); let acc = [], mark = 0;
+    while (performance.now() - t0 < T) {
+      acc.push(await go(P, gP, W / 16, H / 16, 1, n)); const sec = Math.floor((performance.now() - t0) / 1000);
+      if (sec > mark) { rec.heat.push(r(pct(acc, .5))); acc = []; mark = sec; setState(id, 'run', Math.max(0, 30 - sec) + ' seconds'); }
+    }
+    const first = mean(rec.heat.slice(0, 5)), last = mean(rec.heat.slice(-5)); rec.heatSlowdown = first ? r((last / first - 1) * 100, 1) : null;
+    line(id, `Speed change after 30 seconds: ${rec.heatSlowdown > 0 ? rec.heatSlowdown + '% slower' : 'no loss'}`);
+    line(id, `First estimate: ${rec.estimateStepsPerSecond.px960} training steps each second at 960 px, ${rec.estimateStepsPerSecond.px640} at 640 px`);
+    let mb = 0; const CH = Math.min(128 * 1048576, L.maxBufferSize);
+    while (mb < 512) {
+      dev.pushErrorScope('out-of-memory'); dev.pushErrorScope('validation'); const b = buf(CH, SU | CD); const e = dev.createCommandEncoder(); e.clearBuffer(b); dev.queue.submit([e.finish()]);
+      const e1 = await dev.popErrorScope(), e2 = await dev.popErrorScope(); await dev.queue.onSubmittedWorkDone(); if (e1 || e2 || lost) break; mb += CH / 1048576;
+    }
+    rec.allocatedMB = mb; line(id, `GPU memory test: ${mb} MB of 512 MB`);
+    rec.errors = errs;
+    const ok = rec.estimateStepsPerSecond.px640 >= 4 && !errs.length;
+    return { ok, text: ok ? 'The GPU is fast enough for training on the phone' : errs.length ? 'The GPU gave an error. ' + errs[0].slice(0, 120) : 'Training on the phone will be slow. Use the PC for the full run.' };
+  } finally { for (const b of all) b.destroy(); dev.destroy(); }
+}
+
+/* ---------- 8. ar ---------- */
+async function testAr(rec) {
+  const id = 'ar';
+  if (!navigator.xr) { summary.C = 'No'; return { ok: false, text: 'This browser has no AR session' }; }
+  const cv = document.createElement('canvas'), gl = cv.getContext('webgl2', { xrCompatible: true, alpha: true });
+  if (!gl) throw new Error('WebGL2 is not available');
+  let ses;
+  try {
+    ses = await navigator.xr.requestSession('immersive-ar', { optionalFeatures: ['camera-access', 'depth-sensing', 'dom-overlay'], domOverlay: { root: $('xrui') }, depthSensing: { usagePreference: ['cpu-optimized', 'gpu-optimized'], dataFormatPreference: ['luminance-alpha', 'float32', 'unsigned-short'] } });
+  } catch (e) { summary.C = 'No'; rec.error = errText(e); return { ok: false, text: 'The AR session did not start. ' + errText(e) }; }
+  const poses = [], shots = []; let total = 0, withPose = 0, camFrames = 0, readErr = null, depthErr = null, depth = null, depthFrames = 0, size = null, proj = null, shotAt = 0, endT = 0, frameErr = null;
+  const ended = new Promise(res => ses.addEventListener('end', res, { once: true }));
+  try {
+    rec.features = ses.enabledFeatures ? [...ses.enabledFeatures] : null;
+    rec.depthUsage = (() => { try { return ses.depthUsage || null; } catch (e) { return null; } })();
+    rec.depthFormat = (() => { try { return ses.depthDataFormat || null; } catch (e) { return null; } })();
+    await gl.makeXRCompatible();
+    const layer = new XRWebGLLayer(ses, gl); await ses.updateRenderState({ baseLayer: layer });
+    const ref = await ses.requestReferenceSpace('local');
+    let bind = null; try { bind = new XRWebGLBinding(ses, gl); } catch (e) { readErr = errText(e); }
+    const sh = (t, c) => { const q = gl.createShader(t); gl.shaderSource(q, c); gl.compileShader(q); if (!gl.getShaderParameter(q, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(q)); return q; };
+    const pr = gl.createProgram();
+    gl.attachShader(pr, sh(gl.VERTEX_SHADER, '#version 300 es\nout vec2 v;void main(){v=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(v*2.-1.,0,1);}'));
+    gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, '#version 300 es\nprecision highp float;uniform sampler2D t;in vec2 v;out vec4 o;void main(){o=vec4(texture(t,v).rgb,1);}'));
+    gl.linkProgram(pr); const vao = gl.createVertexArray(), fb = gl.createFramebuffer(), tex = gl.createTexture();
+    const read = (view) => {
+      const w = view.camera.width, h = view.camera.height, src = bind.getCameraImage(view.camera); if (!src) return;
+      const t0 = performance.now();
+      gl.bindTexture(gl.TEXTURE_2D, tex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      gl.viewport(0, 0, w, h); gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST); gl.disable(gl.SCISSOR_TEST); gl.useProgram(pr); gl.bindVertexArray(vao); gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, src); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      const px = new Uint8ClampedArray(w * h * 4); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px); gl.bindTexture(gl.TEXTURE_2D, null); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      shots.push({ w, h, px, ms: r(performance.now() - t0, 1), pose: [...view.transform.matrix], proj: [...view.projectionMatrix] });
+    };
+    let t0 = 0;
+    const loop = (t, f) => {
+      if (endT) return; ses.requestAnimationFrame(loop);
+      try {
+        if (!t0) t0 = t; const el = t - t0; total++;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        const p = f.getViewerPose(ref);
+        if (p) {
+          const tracked = !p.emulatedPosition; if (tracked) withPose++;
+          const v = p.views[0], o = v.transform.position, q = v.transform.orientation;
+          poses.push([r(t, 2), tracked ? 1 : 0, o.x, o.y, o.z, q.x, q.y, q.z, q.w].map(x => typeof x === 'number' ? +x.toFixed(6) : x)); proj = [...v.projectionMatrix];
+          if (v.camera) {
+            camFrames++; size = [v.camera.width, v.camera.height];
+            if (bind && shots.length < 3 && el > 2500 * (shotAt + 1)) { shotAt++; try { read(v); } catch (e) { readErr = errText(e); gl.bindFramebuffer(gl.FRAMEBUFFER, null); } }
+          }
+          if ((rec.features || []).includes('depth-sensing') && total % 15 === 0) {
+            try {
+              const d = rec.depthUsage === 'gpu-optimized' ? (bind && bind.getDepthInformation(v)) : f.getDepthInformation(v);
+              if (d) { depthFrames++; depth = { size: [d.width, d.height], toMeters: d.rawValueToMeters, center: d.getDepthInMeters ? r(d.getDepthInMeters(.5, .5), 3) : null }; }
+            } catch (e) { depthErr = errText(e); }
+          }
+        }
+        $('xrmsg').textContent = 'Move slowly from side to side. ' + Math.max(0, Math.ceil(15 - el / 1000)) + ' s';
+      } catch (e) { frameErr = errText(e); }
+    };
+    const started = performance.now(); ses.requestAnimationFrame(loop);
+    await Promise.race([sleep(11000), ended]);
+    const before = total;
+    rec.camerasOpenDuringAr = [];
+    for (const c of (cams || []).filter(c => c.face !== 'front').slice(0, 4)) {
+      if (performance.now() - started > 15000) break;
+      const o = { camera: c.n }; rec.camerasOpenDuringAr.push(o); let s;
+      try { s = await timeout(navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: c.id } } }).then(x => { if (o.late) stop(x); return x; }), 3000, 'The camera'); await sleep(500); o.opened = s.getVideoTracks()[0].readyState === 'live' && !s.getVideoTracks()[0].muted; }
+      catch (e) { o.late = true; o.opened = false; o.error = errText(e); } finally { stop(s); }
+    }
+    await Promise.race([sleep(Math.max(0, 15000 - (performance.now() - started))), ended]);
+    rec.framesAfterCameraTry = total - before;
+    rec.seconds = r((performance.now() - started) / 1000, 1);
+  } finally { endT = 1; await ses.end().catch(() => {}); }
+  Object.assign(rec, { frames: total, trackedFrames: withPose, cameraFrames: camFrames, cameraSize: size, projection: proj && proj.map(x => r(x, 6)), depth, depthFrames, depthError: depthErr, readError: readErr, frameError: frameErr, fps: r(total / rec.seconds, 1) });
+  files.set(id + '/poses.csv', new Blob(['t,tracked,x,y,z,qx,qy,qz,qw\n' + poses.map(p => p.join(',')).join('\n')], { type: 'text/csv' }));
+  rec.images = [];
+  for (let i = 0; i < shots.length; i++) {
+    const s = shots[i], c = document.createElement('canvas'); c.width = s.w; c.height = s.h; const x = c.getContext('2d');
+    const flip = new ImageData(s.w, s.h), row = s.w * 4; for (let y = 0; y < s.h; y++) flip.data.set(s.px.subarray((s.h - 1 - y) * row, (s.h - y) * row), y * row);
+    x.putImageData(flip, 0, 0); const b = await new Promise(q => c.toBlob(q, 'image/jpeg', .9)); files.set(`${id}/frame-${i}.jpg`, b); pic(id, b, `AR image ${i + 1}`);
+    rec.images.push({ file: `frame-${i}.jpg`, readMs: s.ms, pose: s.pose, projection: s.proj });
+  }
+  const pathLen = poses.slice(1).reduce((s, p, i) => s + Math.hypot(p[2] - poses[i][2], p[3] - poses[i][3], p[4] - poses[i][4]), 0); rec.pathMeters = r(pathLen, 2);
+  const part = total ? withPose / total : 0;
+  line(id, `Poses: ${Math.round(part * 100)}% of ${total} frames, path length ${rec.pathMeters} m`);
+  line(id, size ? `Camera image: ${size.join(' × ')}` : 'No camera image. ' + (readErr || 'The browser did not give camera access.'));
+  line(id, depth ? `Depth image: ${depth.size.join(' × ')}` : 'No depth image');
+  const open2 = rec.camerasOpenDuringAr.filter(o => o.opened).map(o => o.camera); line(id, open2.length ? 'Other camera that can open during AR: ' + open2.join(', ') : 'No other camera opened during AR');
+  if (frameErr) line(id, 'Error in a frame: ' + frameErr);
+  const ok = !!size && shots.length > 0 && Math.max(...size) >= 1280 && part >= .9;
+  summary.C = ok ? 'Yes' : size && shots.length ? 'In part' : 'No';
+  return { ok, text: ok ? 'The AR camera gives images and poses' : size && shots.length ? 'The AR camera operates below the limit' : 'The AR session gives no camera images' };
+}
+
+/* ---------- report ---------- */
+const CRC = (() => { const t = new Uint32Array(256); for (let i = 0; i < 256; i++) { let c = i; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[i] = c >>> 0; } return t; })();
+const crc = u => { let c = 0xFFFFFFFF; for (let i = 0; i < u.length; i++) c = CRC[(c ^ u[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+async function zip(list) {
+  const enc = new TextEncoder(), parts = [], dir = []; let off = 0; const d = new Date();
+  const tm = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1), dt = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+  for (const [name, blob] of list) {
+    const b = new Uint8Array(await blob.arrayBuffer()), n = enc.encode(name), c = crc(b);
+    const common = v => { v.setUint16(0, 20, true); v.setUint16(2, 0x800, true); v.setUint16(4, 0, true); v.setUint16(6, tm, true); v.setUint16(8, dt, true); v.setUint32(10, c, true); v.setUint32(14, b.length, true); v.setUint32(18, b.length, true); v.setUint16(22, n.length, true); };
+    const h = new Uint8Array(30); new DataView(h.buffer).setUint32(0, 0x04034b50, true); common(new DataView(h.buffer, 4));
+    const e = new Uint8Array(46), v = new DataView(e.buffer); v.setUint32(0, 0x02014b50, true); v.setUint16(4, 20, true); common(new DataView(e.buffer, 6)); v.setUint32(42, off, true);
+    parts.push(h, n, b); dir.push(e, n); off += 30 + n.length + b.length;
+  }
+  const size = dir.reduce((s, x) => s + x.length, 0), z = new Uint8Array(22), v = new DataView(z.buffer);
+  v.setUint32(0, 0x06054b50, true); v.setUint16(8, list.length, true); v.setUint16(10, list.length, true); v.setUint32(12, size, true); v.setUint32(16, off, true);
+  return new Blob([...parts, ...dir, z], { type: 'application/zip' });
+}
+const reportText = () => JSON.stringify({ ...report, saved: new Date().toISOString(), summary }, null, 1);
+let toastT; const toast = t => { $('toast').textContent = t; clearTimeout(toastT); toastT = setTimeout(() => { $('toast').textContent = ''; }, 6000); };
+$('save').addEventListener('click', async () => {
+  if (busy) return toast('Wait until the test is complete.');
+  if (!Object.keys(report.tests).length) return toast('Do a minimum of one test first.');
+  try {
+    const b = await zip([['report.json', new Blob([reportText()])], ...files]);
+    const s = new Date(), p = x => String(x).padStart(2, '0'), a = document.createElement('a');
+    a.download = `neosplat-report-v${VERSION}-${s.getFullYear()}${p(s.getMonth() + 1)}${p(s.getDate())}-${p(s.getHours())}${p(s.getMinutes())}.zip`;
+    a.href = URL.createObjectURL(b); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    toast(`Saved ${files.size + 1} files, ${r(b.size / 1e6, 1)} MB.`);
+  } catch (e) { toast('The ZIP file was not saved. ' + errText(e)); }
+});
+$('copy').addEventListener('click', async () => {
+  if (!Object.keys(report.tests).length) return toast('Do a minimum of one test first.');
+  try { await navigator.clipboard.writeText(reportText()); toast('The report is copied. It has no pictures.'); } catch (e) { toast('Copy did not operate. Use Save ZIP.'); }
+});
+</script>
+</body>
+</html>
