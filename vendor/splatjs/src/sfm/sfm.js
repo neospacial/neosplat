@@ -557,7 +557,8 @@ async function runSfMOnce(images, log, sampleColor, opts = {}) {
   if (useSift && typeof navigator !== 'undefined' && navigator.gpu) {
     try {
       gpuAll = await gpuMatchAll(feats, pairs, 0.8, log, opts.gpu && opts.gpu.device,
-        (d, t) => ev({ stage: 'matching', done: d, total: t, detail: { usable: 0, pair: null, gpu: true } }));
+        (d, t) => ev({ stage: 'matching', done: d, total: t, detail: { usable: 0, pair: null, gpu: true } }),
+        { work: opts.gpuMatchWork, timeoutMs: opts.gpuMatchTimeoutMs });
     } catch (e) {
       log(`  GPU matcher unavailable (${e.message}) — CPU fallback`);
     }
@@ -567,7 +568,7 @@ async function runSfMOnce(images, log, sampleColor, opts = {}) {
   const rawMatches = new Array(pairs.length);
   for (let pi = 0; pi < pairs.length; pi++) {
     const [i, j] = pairs[pi];
-    const m = gpuAll
+    const m = gpuAll && gpuAll[pi]
       ? gpuAll[pi]
       : feats[i].sift
         ? matchSift(feats[i].desc, feats[i].n, feats[j].desc, feats[j].n)
@@ -585,7 +586,11 @@ async function runSfMOnce(images, log, sampleColor, opts = {}) {
     const favg = (K0[i].f + K0[j].f) / 2;
     jobs.push({ pi, i, j, matches, x1, x2, thresh: 2.5 / favg });
     rawMatches[pi] = matches;
-    if (!gpuAll && pi % 40 === 39) { await tick(); checkAbort(); }
+    if (!(gpuAll && gpuAll[pi]) && pi % 40 === 39) {
+      // neosplat change: CPU matching is slow on a phone; report the progress
+      ev({ stage: 'matching', done: pi + 1, total: pairs.length, detail: { usable: 0, pair: null, gpu: false } });
+      await tick(); checkAbort();
+    }
   }
 
   // (2) essential-matrix RANSAC per pair — independent work, so a worker pool

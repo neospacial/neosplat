@@ -128,7 +128,7 @@ $('go').onclick = async () => {
       sfm: { ...solveTierOpts(o.tier), workers: Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 1)), uiYield: true, pairMinInliers: 100, pairMinInliersAdj: 15 },
       frames: { featMaxDim: 960, trainMaxDim: num('px', o.px) }, trainer: { shDeg: o.sh, maxSplats: num('splats', o.splats), capMult: 8 }
     });
-    if (P.has('log')) s.on('log', m => console.log(m));
+    if (P.has('log')) s.on('log', m => { console.log(m); const L = $('log'); L.hidden = false; L.textContent = (L.textContent + '\n' + m).split('\n').slice(-200).join('\n').trim(); L.scrollTop = 1e9; });
     const T = { decode: ['2 of 4. Prepare the frames', 'Frame'], features: ['2 of 4. Find details', 'Frame'], matching: ['3 of 4. Compare the frames', 'Pair'], register: ['3 of 4. Find the camera positions', 'Camera'], focal: ['3 of 4. Find the lens data', 'Try'], ba: ['3 of 4. Correct the camera positions', 'Step'], pass: ['3 of 4. Correct the camera positions', 'Pass'] };
     s.on('stage', e => { if (run !== me || !T[e.stage]) return; const t = T[e.stage]; say(t[0], e.total > 1 ? `${t[1]} ${n0(e.done)} of ${n0(e.total)}` : ''); bar(e.total ? e.done / e.total : 0); });
     say('2 of 4. Prepare the frames'); bar(0);

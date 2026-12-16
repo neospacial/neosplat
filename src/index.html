@@ -34,6 +34,7 @@ p{margin:0;color:var(--dim)}.row{display:flex;gap:10px}.row>*{flex:1}
 .panel>*{width:100%;max-width:608px;margin:0 auto}
 #st{font-weight:600}#sub{font-size:14px;color:var(--dim);font-variant-numeric:tabular-nums;min-height:20px}
 .bar{height:4px;background:#333;border-radius:2px;overflow:hidden}.bar i{display:block;height:100%;width:0;background:var(--acc)}
+#log{margin:0;max-height:30vh;overflow:auto;font:11px/1.35 ui-monospace,monospace;color:var(--dim);white-space:pre-wrap;user-select:text}
 input[type=file]{position:absolute;opacity:0;width:1px;height:1px}label.btn{display:flex;align-items:center;justify-content:center;font-weight:600;border-radius:24px;min-height:48px;background:#2c2c2e;cursor:pointer}
 </style></head><body>
 <main class="page" id="home">
@@ -47,6 +48,6 @@ input[type=file]{position:absolute;opacity:0;width:1px;height:1px}label.btn{disp
 <div id="cam" hidden><video autoplay muted playsinline></video><div class="top"><span class="pill" id="lock"></span><span class="pill" id="time">0:00</span></div>
 <div class="camb"><button id="camX">Close</button><button id="rec" aria-label="Record"><i></i></button><span></span></div></div>
 <div id="work" hidden><canvas id="view"></canvas><div class="top"><button id="back">Back</button><span class="pill" id="info" hidden></span></div>
-<div class="panel"><div><div id="st" role="status"></div><div id="sub"></div></div><div class="bar" id="barw"><i id="bar"></i></div>
+<div class="panel"><pre id="log" hidden></pre><div><div id="st" role="status"></div><div id="sub"></div></div><div class="bar" id="barw"><i id="bar"></i></div>
 <div class="row" id="acts" hidden><button id="pause">Pause</button><button id="more" hidden>Train more</button><button class="main" id="ply">Save PLY</button></div></div></div>
 <script>__JS__</script></body></html>
