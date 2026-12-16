@@ -277,6 +277,7 @@ export class Session {
     }
     // the GPU matcher shares the session device (created here rather than at
     // seed) — it carries the raised buffer limits big feature sets need
+    this._dropLostGpu();
     if (!this.gpu) {
       this.gpu = await createGpu({ device: this.opts.device });
       this.gpu.onLost = (info) => this._deviceLost(info);
@@ -463,6 +464,7 @@ export class Session {
     }
     this._log(`initialized ${this.model.n} Gaussians (scene radius ${this.model.radius.toFixed(2)})`);
 
+    this._dropLostGpu();
     if (!this.gpu) this.gpu = await createGpu({ device: this.opts.device });
     this.gpu.onLost = (info) => this._deviceLost(info);
     const gi = this.gpu.info || {};
@@ -650,6 +652,7 @@ export class Session {
     const radius = opts.sceneRadius ?? this.recon?.sceneRadius ?? 10;
     this.model = { data: gaussians.data, n: gaussians.n, radius, dc: gaussians.dc };
 
+    this._dropLostGpu();
     if (!this.gpu) this.gpu = await createGpu({ device: this.opts.device });
     this.gpu.onLost = (info) => this._deviceLost(info);
     const shUp2 = this.opts.shHorizontal && this.recon?.cams?.length ? this._camerasUp() : null;
@@ -771,6 +774,18 @@ export class Session {
   }
 
   get deviceLost() { return !!this._lost; }
+
+  /** neosplat change: the GPU matcher can lose the shared device during the solve
+   *  (a phone driver reset). The solve continues on the CPU, so give the next GPU
+   *  step a new device instead of the dead one. A device that the host handed in
+   *  cannot be replaced. */
+  _dropLostGpu() {
+    if (!this.gpu || !this.gpu.lost || !this.gpu.owned) return;
+    try { this.gpu.dispose(); } catch { /* already gone */ }
+    this.gpu = null;
+    this._lost = false;
+    this._log('new GPU device after device loss');
+  }
 
   /** Rebuild after device loss: a fresh device and trainer from the CPU-side
    *  reconstruction. Training restarts at iteration 0. */
