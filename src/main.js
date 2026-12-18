@@ -10,6 +10,8 @@ const say = (a, b = '') => { $('st').textContent = a; $('sub').textContent = b; 
 const bar = f => { $('bar').style.width = Math.round(100 * Math.min(1, Math.max(0, f || 0))) + '%'; };
 const n0 = x => Math.round(x).toLocaleString('en-US'), clock = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
 const log = m => { console.log(m); if (!P.has('log')) return; const L = $('log'); L.hidden = false; L.textContent = (L.textContent + '\n' + m).split('\n').slice(-2000).join('\n').trim(); L.scrollTop = 1e9; };
+const stamp = () => { const d = new Date(), p = x => String(x).padStart(2, '0'); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`; };
+const save = (blob, name) => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); };
 const fail = m => { $('err').hidden = !m; $('err').textContent = m || ''; };
 
 /* ---------- home ---------- */
@@ -25,15 +27,16 @@ function paint() {
     const d = document.createElement('div'); d.className = 'vid';
     const m = document.createElement('video'); m.muted = true; m.playsInline = true; m.preload = 'metadata'; m.src = v.url + '#t=0.1';
     const t = document.createElement('div'), b = document.createElement('b'), s = document.createElement('small'); b.textContent = v.name; s.textContent = v.note || (v.file.size / 1e6).toFixed(1) + ' MB'; t.append(b, s);
+    if (v.rec) { const sv = document.createElement('button'); sv.textContent = '↓'; sv.setAttribute('aria-label', 'Save ' + v.name); sv.onclick = () => { save(v.file, `neosplat-v${V}-${v.stamp}-video${v.id}.${/webm/.test(v.file.type) ? 'webm' : 'mp4'}`); v.saved = true; }; d.append(m, t, sv); }
     const x = document.createElement('button'); x.textContent = '×'; x.setAttribute('aria-label', 'Remove ' + v.name);
     x.onclick = () => { URL.revokeObjectURL(v.url); vids = vids.filter(o => o !== v); paint(); };
-    d.append(m, t, x); L.append(d);
+    if (!v.rec) d.append(m, t); d.append(x); L.append(d);
   }
   $('go').disabled = !vids.length || !navigator.gpu;
   for (const b of $('q').children) b.setAttribute('aria-pressed', b.dataset.q === q);
   $('qt').textContent = Q[q].text;
 }
-function add(file, name) { vids.push({ file, name: name || file.name || 'Video ' + nextId, url: URL.createObjectURL(file), id: nextId++ }); fail(); paint(); }
+function add(file, name, rec) { vids.push({ file, name: name || file.name || 'Video ' + nextId, url: URL.createObjectURL(file), id: nextId++, rec: !!rec, stamp: stamp() }); fail(); paint(); }
 $('file').onchange = e => { for (const f of e.target.files) add(f); e.target.value = ''; };
 $('q').onclick = e => { if (e.target.dataset.q) { q = e.target.dataset.q; paint(); } };
 
@@ -94,7 +97,7 @@ $('rec').onclick = async () => {
     $('lock').textContent = f ? 'Focus locked' : 'Auto focus';
     R.ondataavailable = e => { if (e.data.size) parts.push(e.data); };
     R.onerror = e => { R.drop = true; camErr('Recording stopped. ' + ((e.error && e.error.message) || '')); };
-    R.onstop = () => { const keep = !R.drop && parts.length; closeCam(); if (keep) add(new Blob(parts, { type: R.mimeType || 'video/mp4' }), 'Video ' + nextId); };
+    R.onstop = () => { const keep = !R.drop && parts.length; closeCam(); if (keep) add(new Blob(parts, { type: R.mimeType || 'video/mp4' }), 'Video ' + nextId, true); };
     $('rec').classList.add('on'); const t0 = performance.now();
     tick = setInterval(() => { $('time').textContent = clock((performance.now() - t0) / 1000); }, 250);
   } catch (e) { rec = null; camErr(e.message || String(e)); }
@@ -104,14 +107,14 @@ $('rec').onclick = async () => {
 /* ---------- make the splat ---------- */
 const STOP = new Error('stopped');
 $('go').onclick = async () => {
-  fail(); const me = run = { ac: new AbortController(), t0: performance.now() }, o = Q[q], ok = () => { if (run !== me) throw STOP; };
+  fail(); const me = run = { ac: new AbortController(), t0: performance.now() }, step = me.step = n => { const t = performance.now(); if (me.sn) log(`step: ${me.sn}, ${((t - me.st) / 1000).toFixed(1)} s`); me.sn = n; me.st = t; }, o = Q[q], ok = () => { if (run !== me) throw STOP; };
   $('home').hidden = true; $('work').hidden = false; $('acts').hidden = true; $('barw').hidden = false; $('info').hidden = true; $('view').style.visibility = 'hidden'; $('pause').hidden = false; $('more').hidden = true; bar(0);
   hold();
   try {
     const sets = [], each = Math.max(24, Math.floor(num('frames', o.frames) / vids.length)), list = [...vids];
     for (let i = 0; i < list.length; i++) {
       const v = list[i], head = list.length > 1 ? `1 of 4. Read video ${i + 1} of ${list.length}` : '1 of 4. Read the video';
-      say(head); bar(0);
+      say(head); bar(0); step(head);
       if (!v.frames || v.cap !== each) {
         let r; try { r = await extractSharpFrames(v.file, { maxFrames: each, onProgress: e => { if (run === me) { bar((e.stage === 'scan' ? 0 : .6) + (e.stage === 'scan' ? .6 : .4) * e.done / e.total); $('sub').textContent = e.stage === 'scan' ? 'Find the sharp frames' : 'Save the sharp frames'; } } }); } catch (e) { ok(); console.warn(e); throw new Error(`"${v.name}" cannot be read. Use an MP4 or WebM video.`); }
         ok(); v.frames = r.frames; v.cap = each; v.size = [r.videoW, r.videoH];
@@ -131,15 +134,15 @@ $('go').onclick = async () => {
     });
     if (P.has('log')) s.on('log', log);
     const T = { decode: ['2 of 4. Prepare the frames', 'Frame'], features: ['2 of 4. Find details', 'Frame'], matching: ['3 of 4. Compare the frames', 'Pair'], register: ['3 of 4. Find the camera positions', 'Camera'], focal: ['3 of 4. Find the lens data', 'Try'], ba: ['3 of 4. Correct the camera positions', 'Step'], pass: ['3 of 4. Correct the camera positions', 'Pass'] };
-    s.on('stage', e => { if (run !== me || !T[e.stage]) return; const t = T[e.stage]; say(t[0], e.total > 1 ? `${t[1]} ${n0(e.done)} of ${n0(e.total)}` : ''); bar(e.total ? e.done / e.total : 0); });
-    say('2 of 4. Prepare the frames'); bar(0);
+    s.on('stage', e => { if (run !== me || !T[e.stage]) return; const t = T[e.stage], k = /^(register|focal|ba|pass)$/.test(e.stage) ? '3 of 4. Solve the cameras' : t[0]; if (k !== me.sn) step(k); say(t[0], e.total > 1 ? `${t[1]} ${n0(e.done)} of ${n0(e.total)}` : ''); bar(e.total ? e.done / e.total : 0); });
+    say('2 of 4. Prepare the frames'); bar(0); step('2 of 4. Prepare the frames');
     await s.load(files); ok();
     let rc; try { rc = await s.solve({ signal: me.ac.signal }); } catch (e) { ok(); throw new Error('The app could not find the camera positions. Move slowly, go sideways, and keep details in view. (' + e.message + ')'); }
     ok(); me.t1 = performance.now();
     const used = new Set(rc.cams.map(c => s.frames[c.imgIdx].name.split('_')[0])), lost = sets.filter(v => !used.has('v' + v.id));
     me.note = `${rc.cams.length} of ${files.length} frames used` + (lost.length ? `. Not connected: ${lost.map(v => v.name).join(', ')}` : '');
     if (rc.cams.length < 5 || rc.points.length < 50) throw new Error('Only ' + rc.cams.length + ' frames connect. Move more slowly and keep the same object in view.');
-    say('4 of 4. Start the training'); bar(0);
+    say('4 of 4. Start the training'); bar(0); step('4 of 4. Start the training');
     let li = 0, lt = performance.now();
     s.on('metrics', m => {
       if (run !== me) return; const t = performance.now(), v = (m.iter - li) / Math.max(1, t - lt) * 1000;
@@ -150,7 +153,7 @@ $('go').onclick = async () => {
     s.on('event', e => { if (run === me && e.kind === 'train-complete') { status(true); release(); } if (run === me && /lost/.test(e.kind || '')) end(new Error('The GPU stopped. Use Fast, and close other apps.')); });
     await s.seed(); ok();
     view(s); $('view').style.visibility = ''; $('acts').hidden = false; $('info').hidden = false; $('info').textContent = me.note;
-    me.t2 = performance.now(); s.start(); status();
+    me.t2 = performance.now(); step('4 of 4. Train'); s.start(); status();
   } catch (e) { if (e !== STOP && run === me) end(e); }
 };
 function status(done) {
@@ -159,7 +162,7 @@ function status(done) {
   if (done) {
     const t = performance.now(), r = run, sec = (t - r.t2) / 1000;
     say('Splat complete', `${n0(S.trainer.iter)} steps, ${n0(S.trainer.n)} splats${score}, ${clock((t - r.t0) / 1000)}`);
-    if (r.t2 && !r.timed) { r.timed = true; log(`time: total ${clock((t - r.t0) / 1000)}, frames and solve ${clock((r.t1 - r.t0) / 1000)}, training ${clock(sec)}, ${(S.trainer.iter / sec).toFixed(1)} steps each second (pauses included)`); }
+    if (r.t2 && !r.timed) { r.timed = true; r.step('end'); log(`time: total ${clock((t - r.t0) / 1000)}, frames and solve ${clock((r.t1 - r.t0) / 1000)}, training ${clock(sec)}, ${(S.trainer.iter / sec).toFixed(1)} steps each second (pauses included)`); }
   }
   else say(S.training ? '4 of 4. Train' : 'Training paused', `Step ${n0(m.iter)} of ${n0(max)}` + (S.training && left ? `, ${m.itersPerSec} each second, ${clock(left)} left` : '') + score);
   bar(m.iter / max); $('barw').hidden = !!done; $('pause').hidden = !!done; $('more').hidden = !done; $('pause').textContent = S.training ? 'Pause' : 'Continue';
@@ -169,11 +172,12 @@ function leave() { if (run) run.ac.abort(); run = null; release(); if (S) { try 
 $('back').onclick = () => { if (S && S.trainer && !(run && run.saved) && !confirm('Go back? The splat is not saved.')) return; leave(); };
 $('pause').onclick = () => { if (S.training) { S.pause(); release(); } else { run.fresh = true; S.start(); hold(); } status(); };
 $('more').onclick = () => { run.saved = false; run.fresh = true; S.continueFor(num('steps', Q[q].more)); hold(); status(); };
+$('saveLog').hidden = !P.has('log');
+$('saveLog').onclick = () => save(new Blob([`neosplat v${V}\n${navigator.userAgent}\n${$('log').textContent}\n`], { type: 'text/plain' }), `neosplat-v${V}-${stamp()}-log.txt`);
 $('ply').onclick = async () => {
   const b = $('ply'), was = S.training; b.disabled = true; b.textContent = 'Saving';
   try {
-    S.pause(); const f = await S.exportPlyBlob(), d = new Date(), p = x => String(x).padStart(2, '0'), a = document.createElement('a');
-    a.href = URL.createObjectURL(f); a.download = `neosplat-v${V}-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}.ply`; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); run.saved = true;
+    S.pause(); save(await S.exportPlyBlob(), `neosplat-v${V}-${stamp()}.ply`); run.saved = true;
   } catch (e) { $('sub').textContent = 'The file was not saved. ' + e.message; }
   if (was) { run.fresh = true; S.start(); } b.disabled = false; b.textContent = 'Save PLY';
 };

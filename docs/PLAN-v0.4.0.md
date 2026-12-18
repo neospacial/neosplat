@@ -1,0 +1,43 @@
+# neosplat plan v0.4.0
+
+This plan replaces v0.3.0. The old plan is in `PLAN-v0.3.0.md`.
+
+## Decisions
+
+1. **Two jobs, one file.** The phone makes a fast preview and guides the capture. A PC makes the accurate splat from the same videos, with the same HTML file. On the PC, time is not important.
+2. **Phone priorities, in this order:** 1. speed of the preview. 2. enough good video for the PC. The preview does not need to be accurate.
+3. **PC priorities, in this order:** 1. accuracy of the splat. 2. speed.
+4. More videos and more angles are acceptable. The app must tell the user what to record next.
+5. Use any video, from the camera or a file. Do not use a second camera, the motion sensors or AR.
+6. Use Splat.js for the features, solver, trainer and PLY export.
+
+## Measured results on the phone
+
+Phone: Samsung Galaxy Z Flip5 (SM-F731U1), Adreno 740 GPU, Opera Mobile 104 (Chromium 156).
+
+| Test | Version | Result |
+| --- | --- | --- |
+| Probe: GPU | probe 0.0.1 | 1.56 billion blends and 133 million gradient adds each second. No loss after 30 s. |
+| Probe: camera lock | probe 0.0.1 | Focus locks. Exposure lock makes the image approximately 9 times darker. White balance does not lock. |
+| Probe: rear lenses | probe 0.0.1 | Main lens 24 mm equivalent, automatic focus. Ultra-wide lens 13 mm equivalent, fixed focus. |
+| Fast, 100 frames | v0.1.2 | GPU lost during matching after 444 of 3,350 pairs. CPU completed. 100 of 100 cameras, 0.55 px. Training did not start (lost device). |
+| Fast, 80 frames | v0.1.3 | 80 of 80 cameras, 0.27 px, 14,232 points. 8,006 steps, 75,289 splats, score 22.6 dB. Approximately 15 minutes in total. PLY saved. |
+| Accurate, 80 frames | v0.1.3 | Failed: training images 166 MB, binding limit 134 MB. Corrected in v0.1.4, not tested yet. |
+| SIFT, 100 frames | v0.1.2 | 19.5 s, 1,178 features for each frame |
+
+We do not know yet how the 15 minutes are divided between the steps.
+
+## Phases
+
+1. **v0.1.5: measure.** Add a time for each step to the log, and a "Save log" button. Add "Save video" for videos that the app recorded, so that the PC can use them. Get one log from Fast and one from Accurate on the phone.
+2. **v0.2: fast preview.** Change Fast to "Preview". Make it as fast as possible on the phone. Start with the slowest step in the measured log. Options: fewer frames, smaller images, fewer training steps, a smaller focal search, find features while the video loads. Target: a preview in 3 minutes.
+3. **v0.3: capture guide.** While recording: tell the user to move more slowly when the frames become blurred. After the preview: show the camera path around the object, and the directions that have no frames. Tell the user to record a new video for each gap. Then make the preview again with all videos.
+4. **v0.4: PC run.** Change Accurate to "PC". Use the Standard solver, all sharp frames, large images and many steps. Add a project file with the videos, so the PC can open all of them at once.
+5. **v0.5: accurate solver (PC).** Solve the lens center (`cx`, `cy`) and correct the rolling shutter, as in plan v0.3.0, phase 2.
+6. **v0.6: dense depth (PC).** Move `tools/mvs.py` to WebGPU, as in plan v0.3.0, phase 3.
+7. **v1.0: full app.** README and minified file.
+
+## Rules for speed work
+
+- Measure on the phone before and after each change. The software GPU in the test container is not similar to the phone GPU.
+- A speed change to the preview must not make the PC result worse.

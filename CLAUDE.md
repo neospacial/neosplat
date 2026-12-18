@@ -1,13 +1,14 @@
 # neosplat
 
-neosplat is one offline HTML file that makes a 3D Gaussian splat from one or more videos, on a phone.
-Read `docs/PLAN-v0.3.0.md` before you start a phase.
+neosplat is one offline HTML file that makes a 3D Gaussian splat from one or more videos. The phone makes a fast preview and guides the capture. A PC makes the accurate splat from the same videos, with the same file.
+Read `docs/PLAN-v0.4.0.md` before you start a phase.
 
 ## Rules
 
 - **Output:** `index.html` is a build result. Do not edit it. Edit `src/` or `vendor/splatjs/src/`, then run `npm run build`.
 - **One file:** the app must operate with no network calls, no CDN and no second file. The only exception is the first page load.
-- **Priorities, in this order:** 1. accuracy of the splat. 2. speed.
+- **Priorities on the phone, in this order:** 1. speed of the preview. 2. enough good video for the PC.
+- **Priorities on the PC, in this order:** 1. accuracy of the splat. 2. speed.
 - **Inputs:** any video, from the camera or a file, and more than one video. Do not use a second camera, the motion sensors or AR.
 - **Language:** write all text in ASD-STE100 Simplified Technical English. This includes the app text, documents, commit messages and replies.
 - **Version:** change it in `package.json` only. Each build also writes `dist/neosplat-v<version>.html`. Put the version in the name of all files that you give to the user.
