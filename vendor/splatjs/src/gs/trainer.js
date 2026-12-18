@@ -282,34 +282,53 @@ export class GSTrainer {
     // photographs are 8-bit, so this is lossless vs f32 — and 4x less GPU
     // memory and loss-read bandwidth, which is what lets full sets fit on
     // phones.
-    let total = 0; // in PIXELS
+    // neosplat change: the targets are split into pages. Each page holds whole
+    // images and fits in one storage binding (128 MiB on many phones). A
+    // camera's offset is local to its page; the trainer binds the page of the
+    // current camera (_usePage). One page = the old layout.
+    const limit = Math.min(this.device.limits.maxStorageBufferBindingSize, this.opts.targetPageBytes || Infinity); // targetPageBytes: tests
+    const align = Math.max(64, (this.device.limits.minStorageBufferOffsetAlignment || 256) / 4); // in pixels
+    const pageMax = Math.floor(limit / 4);
+    this.tgtPages = [{ start: 0, size: 0 }];
     this.camMeta = cams.map((c) => {
-      const im = images[c.imgIdx];
-      const meta = { ...c, w: im.tw, h: im.th, offset: total };
-      total += im.tw * im.th;
+      const im = images[c.imgIdx], np = im.tw * im.th;
+      if (np > pageMax) {
+        throw new Error(`one training image (${(np * 4 / 1e6).toFixed(0)}MB) exceeds the device ` +
+          `binding limit (${(limit / 1e6).toFixed(0)}MB) — reduce the resolution`);
+      }
+      let pg = this.tgtPages[this.tgtPages.length - 1];
+      if (pg.size + np > pageMax) {
+        pg = { start: Math.ceil((pg.start + pg.size) / align) * align, size: 0 };
+        this.tgtPages.push(pg);
+      }
+      const meta = { ...c, w: im.tw, h: im.th, offset: pg.size, page: this.tgtPages.length - 1 };
+      pg.size += np;
       return meta;
     });
-    const limit = this.device.limits.maxStorageBufferBindingSize;
-    if (total * 4 > limit) {
+    const lastPg = this.tgtPages[this.tgtPages.length - 1];
+    const total = lastPg.start + lastPg.size; // in PIXELS, with the page padding
+    if (total * 4 > this.device.limits.maxBufferSize) {
       throw new Error(`training targets (${(total * 4 / 1e6).toFixed(0)}MB) exceed the device ` +
-        `binding limit (${(limit / 1e6).toFixed(0)}MB) — reduce image count or resolution`);
+        `buffer limit (${(this.device.limits.maxBufferSize / 1e6).toFixed(0)}MB) — reduce image count or resolution`);
     }
+    if (this.tgtPages.length > 1) console.log(`[trainer] targets: ${(total * 4 / 1e6).toFixed(0)}MB in ${this.tgtPages.length} pages`);
     const targetData = new Uint32Array(total);
     let nEmpty = 0, nPartial = 0, nInvalid = 0;
     for (const meta of this.camMeta) {
       const im = images[meta.imgIdx];
       const rgb = im.rgb, alpha = im.alpha;
       const np = meta.w * meta.h;
+      const o = this.tgtPages[meta.page].start + meta.offset;
       for (let p = 0; p < np; p++) {
         const r = rgb[p * 3];
-        if (r < 0) { targetData[meta.offset + p] = 0; nInvalid++; continue; } // invalid sentinel
+        if (r < 0) { targetData[o + p] = 0; nInvalid++; continue; } // invalid sentinel
         // subject alpha in the top byte; 1 is the floor so 0 stays "invalid"
         let a = 255;
         if (alpha) {
           a = Math.max(1, alpha[p]);
           if (a <= 64) nEmpty++; else if (a < 191) nPartial++;
         }
-        targetData[meta.offset + p] = (a << 24)
+        targetData[o + p] = (a << 24)
           | (Math.min(255, Math.round(rgb[p * 3 + 2] * 255)) << 16)
           | (Math.min(255, Math.round(rgb[p * 3 + 1] * 255)) << 8)
           | Math.min(255, Math.round(r * 255));
@@ -443,6 +462,10 @@ export class GSTrainer {
         { binding: 4, resource: { buffer: this.bufTileStart } },
       ],
     });
+    // neosplat change: remember the descriptor of each group that binds the targets
+    this._bgDesc = new Map();
+    const makeBG = d.createBindGroup;
+    d.createBindGroup = (desc) => { const g = makeBG.call(d, desc); if (desc.entries.some((e) => e.resource && e.resource.buffer === this.bufTarget)) this._bgDesc.set(g, desc); return g; };
     const bgRender = (uni) => d.createBindGroup({
       layout: this.pipeRender.getBindGroupLayout(0),
       entries: [
@@ -576,6 +599,25 @@ export class GSTrainer {
     }
     this.bgBlitTrain = bgBlit(this.uniTrain);
     this.bgBlitView = bgBlit(this.uniView);
+    delete d.createBindGroup; // the prototype method again
+    if (d.createBindGroup !== makeBG) d.createBindGroup = makeBG;
+    // neosplat change: one copy of each target bind group for each page
+    this._pageBG = [];
+    this._page = 0;
+    if (this.tgtPages.length > 1) {
+      const names = ['bgRenderTrain', 'bgRenderView', 'bgRenderFwd', 'bgRenderBwd', 'bgSsimPrep', 'bgSsimFinal', 'bgRenderFwdSsaa', 'bgSsaaLoss'];
+      this._pageBG = this.tgtPages.map((pg) => {
+        const set = {};
+        for (const nm of names) {
+          const desc = this._bgDesc && this._bgDesc.get(this[nm]);
+          if (!desc) continue;
+          set[nm] = d.createBindGroup({ ...desc, entries: desc.entries.map((e) => e.resource.buffer === this.bufTarget
+            ? { binding: e.binding, resource: { buffer: this.bufTarget, offset: pg.start * 4, size: Math.max(16, pg.size * 4) } } : e) });
+        }
+        return set;
+      });
+      this._usePage(0);
+    }
     this.bgSort = d.createBindGroup({
       layout: this.pipeSort.getBindGroupLayout(0),
       entries: [
@@ -799,7 +841,15 @@ export class GSTrainer {
 
   /** Write the training cam uniform, plus the ssaa-scaled variants when
    *  supersampling (f/cx/cy/w/h/tilesX scaled; fwd gets trainMode 0). */
-  _writeTrainUniforms(u) {
+  /** neosplat change: bind the target page of a camera. */
+  _usePage(p) {
+    if (!this._pageBG.length || p === this._page && this.bgRenderTrain === this._pageBG[p].bgRenderTrain) return;
+    this._page = p;
+    Object.assign(this, this._pageBG[p]);
+  }
+
+  _writeTrainUniforms(u, ci) {
+    if (ci != null && this.camMeta[ci]) this._usePage(this.camMeta[ci].page || 0);
     const d = this.device;
     d.queue.writeBuffer(this.uniTrain, 0, u);
     if (this.ssaa >= 2) {
@@ -934,7 +984,7 @@ export class GSTrainer {
       let ci = (this.rand() * this.camMeta.length) | 0;
       for (let tries = 0; tries < 16 && (ci === this.holdout || (this.excluded && this.excluded.has(ci))); tries++) ci = (ci + 1) % this.camMeta.length;
       const meta = this.camMeta[ci];
-      this._writeTrainUniforms(this.camUniforms[ci]);
+      this._writeTrainUniforms(this.camUniforms[ci], ci);
       d.queue.writeBuffer(this.bufTileCnt, 0, this.tileZero);
       this.adamData[19] = (this.iter + 1) - (this.adamT0 || 0);
       this._adamBias();
@@ -1052,7 +1102,7 @@ export class GSTrainer {
       const u = this.camUniforms[ci];
       u[24] = this.rand(); u[25] = this.rand(); u[26] = this.rand();
     }
-    this._writeTrainUniforms(this.camUniforms[ci]);
+    this._writeTrainUniforms(this.camUniforms[ci], ci);
     d.queue.writeBuffer(this.bufTileCnt, 0, this.tileZero);
     this.iter++;
     this.pixelsSeen += meta.w * meta.h;
@@ -1301,7 +1351,7 @@ export class GSTrainer {
     uni[24] = 0; uni[25] = 0; uni[26] = 0; // evaluate on black whatever the training background was
     const rows = this.camMeta.length + 1;
     d.queue.writeBuffer(this.bufStats, 0, new Uint32Array(4));
-    this._writeTrainUniforms(uni);
+    this._writeTrainUniforms(uni, ci);
     d.queue.writeBuffer(this.bufTileCnt, 0, this.tileZero);
     const enc = d.createCommandEncoder();
     const p = enc.beginComputePass();

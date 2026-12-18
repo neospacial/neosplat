@@ -9,6 +9,7 @@ let vids = [], q = 'fast', S = null, run = null, wake = null, nextId = 1;
 const say = (a, b = '') => { $('st').textContent = a; $('sub').textContent = b; };
 const bar = f => { $('bar').style.width = Math.round(100 * Math.min(1, Math.max(0, f || 0))) + '%'; };
 const n0 = x => Math.round(x).toLocaleString('en-US'), clock = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+const log = m => { console.log(m); if (!P.has('log')) return; const L = $('log'); L.hidden = false; L.textContent = (L.textContent + '\n' + m).split('\n').slice(-2000).join('\n').trim(); L.scrollTop = 1e9; };
 const fail = m => { $('err').hidden = !m; $('err').textContent = m || ''; };
 
 /* ---------- home ---------- */
@@ -103,7 +104,7 @@ $('rec').onclick = async () => {
 /* ---------- make the splat ---------- */
 const STOP = new Error('stopped');
 $('go').onclick = async () => {
-  fail(); const me = run = { ac: new AbortController() }, o = Q[q], ok = () => { if (run !== me) throw STOP; };
+  fail(); const me = run = { ac: new AbortController(), t0: performance.now() }, o = Q[q], ok = () => { if (run !== me) throw STOP; };
   $('home').hidden = true; $('work').hidden = false; $('acts').hidden = true; $('barw').hidden = false; $('info').hidden = true; $('view').style.visibility = 'hidden'; $('pause').hidden = false; $('more').hidden = true; bar(0);
   hold();
   try {
@@ -128,13 +129,13 @@ $('go').onclick = async () => {
       sfm: { ...solveTierOpts(o.tier), workers: Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 1)), uiYield: true, pairMinInliers: 100, pairMinInliersAdj: 15 },
       frames: { featMaxDim: 960, trainMaxDim: num('px', o.px) }, trainer: { shDeg: o.sh, maxSplats: num('splats', o.splats), capMult: 8 }
     });
-    if (P.has('log')) s.on('log', m => { console.log(m); const L = $('log'); L.hidden = false; L.textContent = (L.textContent + '\n' + m).split('\n').slice(-200).join('\n').trim(); L.scrollTop = 1e9; });
+    if (P.has('log')) s.on('log', log);
     const T = { decode: ['2 of 4. Prepare the frames', 'Frame'], features: ['2 of 4. Find details', 'Frame'], matching: ['3 of 4. Compare the frames', 'Pair'], register: ['3 of 4. Find the camera positions', 'Camera'], focal: ['3 of 4. Find the lens data', 'Try'], ba: ['3 of 4. Correct the camera positions', 'Step'], pass: ['3 of 4. Correct the camera positions', 'Pass'] };
     s.on('stage', e => { if (run !== me || !T[e.stage]) return; const t = T[e.stage]; say(t[0], e.total > 1 ? `${t[1]} ${n0(e.done)} of ${n0(e.total)}` : ''); bar(e.total ? e.done / e.total : 0); });
     say('2 of 4. Prepare the frames'); bar(0);
     await s.load(files); ok();
     let rc; try { rc = await s.solve({ signal: me.ac.signal }); } catch (e) { ok(); throw new Error('The app could not find the camera positions. Move slowly, go sideways, and keep details in view. (' + e.message + ')'); }
-    ok();
+    ok(); me.t1 = performance.now();
     const used = new Set(rc.cams.map(c => s.frames[c.imgIdx].name.split('_')[0])), lost = sets.filter(v => !used.has('v' + v.id));
     me.note = `${rc.cams.length} of ${files.length} frames used` + (lost.length ? `. Not connected: ${lost.map(v => v.name).join(', ')}` : '');
     if (rc.cams.length < 5 || rc.points.length < 50) throw new Error('Only ' + rc.cams.length + ' frames connect. Move more slowly and keep the same object in view.');
@@ -149,13 +150,17 @@ $('go').onclick = async () => {
     s.on('event', e => { if (run === me && e.kind === 'train-complete') { status(true); release(); } if (run === me && /lost/.test(e.kind || '')) end(new Error('The GPU stopped. Use Fast, and close other apps.')); });
     await s.seed(); ok();
     view(s); $('view').style.visibility = ''; $('acts').hidden = false; $('info').hidden = false; $('info').textContent = me.note;
-    s.start(); status();
+    me.t2 = performance.now(); s.start(); status();
   } catch (e) { if (e !== STOP && run === me) end(e); }
 };
 function status(done) {
   const m = run.m || { iter: 0 }, max = S.opts.maxIters, left = m.itersPerSec ? (max - m.iter) / m.itersPerSec : 0; run.done = done;
   const score = m.psnrHold ? `, score ${m.psnrHold.toFixed(1)} dB` : '';
-  if (done) say('Splat complete', `${n0(S.trainer.iter)} steps, ${n0(S.trainer.n)} splats${score}`);
+  if (done) {
+    const t = performance.now(), r = run, sec = (t - r.t2) / 1000;
+    say('Splat complete', `${n0(S.trainer.iter)} steps, ${n0(S.trainer.n)} splats${score}, ${clock((t - r.t0) / 1000)}`);
+    if (r.t2 && !r.timed) { r.timed = true; log(`time: total ${clock((t - r.t0) / 1000)}, frames and solve ${clock((r.t1 - r.t0) / 1000)}, training ${clock(sec)}, ${(S.trainer.iter / sec).toFixed(1)} steps each second (pauses included)`); }
+  }
   else say(S.training ? '4 of 4. Train' : 'Training paused', `Step ${n0(m.iter)} of ${n0(max)}` + (S.training && left ? `, ${m.itersPerSec} each second, ${clock(left)} left` : '') + score);
   bar(m.iter / max); $('barw').hidden = !!done; $('pause').hidden = !!done; $('more').hidden = !done; $('pause').textContent = S.training ? 'Pause' : 'Continue';
 }

@@ -18,3 +18,9 @@
 - Phone test (Galaxy Z Flip5, Opera): with 1e9 comparisons in each submit, the GPU was lost after 444 of 3,350 pairs (`VK_ERROR_DEVICE_LOST`). The CPU completed the matching and the solve (100 of 100 cameras, 0.55 px). The training then used the lost device and did not start.
 - `src/sfm/gpumatch.js`: the first submit does 3e7 comparisons (`opts.workStart`). Each next submit is scaled from the measured time to 100 ms (`opts.targetMs`), with a maximum of `opts.work`. The log gives the number of submits and the longest submit time.
 - `src/session.js`: new `_dropLostGpu()`. Before the solve and before `seed()`, a lost device that the session owns is replaced with a new device.
+
+### v0.1.4: training images larger than one storage binding
+
+- Phone test (Galaxy Z Flip5, Accurate, 80 frames at 960 px): "training targets (166MB) exceed the device binding limit (134MB)".
+- `src/gs/trainer.js`: the training images are split into pages. Each page holds whole images and fits in one storage binding. Each bind group that reads the images has one copy for each page. `_writeTrainUniforms(u, ci)` binds the page of camera `ci` (`_usePage`). The error now comes only if one image is larger than the binding limit, or if all images are larger than `maxBufferSize`. New option `trainer.targetPageBytes` sets a smaller page for tests.
+- Test (synthetic data, software GPU): before training, the score of each of the 12 cameras is identical with 1, 4 and 12 pages. After 200 steps: 1 page 18.75 and 18.83 dB, 4 pages 18.63 and 18.70 dB (normal run-to-run variation), with the same speed.
