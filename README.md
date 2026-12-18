@@ -23,7 +23,7 @@ You need Node 20 or later and Python 3.10 or later.
     npm run test:math
     npm run test:bad
 
-`CLAUDE.md` lists all commands, files and rules. `docs/PLAN-v0.3.0.md` has the plan and the measured results. `docs/START-PROMPT-v0.1.0.md` has the first prompt for Claude Code.
+`CLAUDE.md` lists all commands, files and rules. `docs/PLAN-v0.4.0.md` has the plan and the measured results. `docs/START-PROMPT-v0.1.0.md` has the first prompt for Claude Code.
 
 ## Third-party code
 
