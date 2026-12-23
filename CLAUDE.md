@@ -5,6 +5,7 @@ Read `docs/PLAN-v0.4.0.md` before you start a phase.
 
 ## Rules
 
+- **Privacy:** Do not write the personal information of the user in this repository. This includes the first name, the full name, the email address and all other personal details. This rule applies to code, comments, app text, plans, documents, file names, branch names, commit messages and pull requests. Write "the user" as an alternative. Before each commit, examine the changes for personal information and remove it.
 - **Output:** `index.html` is a build result. Do not edit it. Edit `src/` or `vendor/splatjs/src/`, then run `npm run build`.
 - **One file:** the app must operate with no network calls, no CDN and no second file. The only exception is the first page load.
 - **Priorities on the phone, in this order:** 1. speed of the preview. 2. enough good video for the PC.
