@@ -2,8 +2,10 @@ import { createSession, solveTierOpts, extractSharpFrames } from '../vendor/spla
 const V = __VERSION__, $ = id => document.getElementById(id), P = new URLSearchParams(location.search);
 const num = (k, d) => P.has(k) && +P.get(k) > 0 ? +P.get(k) : d;
 const Q = {
-  fast: { px: 640, steps: 8000, more: 5000, tier: 'quick', sh: 0, splats: 150000, frames: 100, text: 'Fast uses 640 px images and 8,000 steps.' },
-  fine: { px: 960, steps: 15000, more: 10000, tier: 'standard', sh: 1, splats: 300000, frames: 140, text: 'Accurate uses 960 px images and 15,000 steps. It takes more time.' }
+  // Preview: measured on the phone (v0.1.5 log, 80 frames): training 58% of the time, frame comparison 15%, solve 17%.
+  // Thus fewer frames and steps, the 'walk' pair graph, no second SIFT pass and one final solve trial.
+  fast: { px: 640, steps: 3000, more: 3000, tier: 'quick', sh: 0, splats: 150000, frames: 60, sfm: { graph: 'walk', siftRescue: false, finalTrials: 1 }, text: 'Preview: a fast splat on the phone. Use it to check the video.' },
+  fine: { px: 960, steps: 15000, more: 10000, tier: 'standard', sh: 1, splats: 300000, frames: 140, text: 'Accurate: for a PC. On a phone it can take more than 30 minutes.' }
 };
 let vids = [], q = 'fast', S = null, run = null, wake = null, nextId = 1;
 const say = (a, b = '') => { $('st').textContent = a; $('sub').textContent = b; };
@@ -129,7 +131,7 @@ $('go').onclick = async () => {
     if (S) { S.dispose(); S = null; }
     const s = S = createSession({
       maxIters: steps, initTarget: Math.min(60000, num('splats', o.splats) / 2), evalHoldEvery: 1000, maxViewW: vw, maxViewH: vw, lowMem: true, gpuChunkMs: 150,
-      sfm: { ...solveTierOpts(o.tier), workers: Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 1)), uiYield: true, pairMinInliers: 100, pairMinInliersAdj: 15 },
+      sfm: { ...solveTierOpts(o.tier), ...(o.sfm || {}), workers: Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 1)), uiYield: true, pairMinInliers: 100, pairMinInliersAdj: 15 },
       frames: { featMaxDim: 960, trainMaxDim: num('px', o.px) }, trainer: { shDeg: o.sh, maxSplats: num('splats', o.splats), capMult: 8 }
     });
     if (P.has('log')) s.on('log', log);
@@ -150,7 +152,7 @@ $('go').onclick = async () => {
       if (me.fresh) { me.ips = 0; me.fresh = false; } else if (m.iter > li) me.ips = me.ips ? me.ips * .6 + v * .4 : v;
       li = m.iter; lt = t; m.itersPerSec = me.ips < 10 ? +(me.ips || 0).toFixed(1) : Math.round(me.ips || 0); me.m = m; status();
     });
-    s.on('event', e => { if (run === me && e.kind === 'train-complete') { status(true); release(); } if (run === me && /lost/.test(e.kind || '')) end(new Error('The GPU stopped. Use Fast, and close other apps.')); });
+    s.on('event', e => { if (run === me && e.kind === 'train-complete') { status(true); release(); } if (run === me && /lost/.test(e.kind || '')) end(new Error('The GPU stopped. Use Preview, and close other apps.')); });
     await s.seed(); ok();
     view(s); $('view').style.visibility = ''; $('acts').hidden = false; $('info').hidden = false; $('info').textContent = me.note;
     me.t2 = performance.now(); step('4 of 4. Train'); s.start(); status();

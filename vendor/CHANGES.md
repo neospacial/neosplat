@@ -24,3 +24,8 @@
 - Phone test (Galaxy Z Flip5, Accurate, 80 frames at 960 px): "training targets (166MB) exceed the device binding limit (134MB)".
 - `src/gs/trainer.js`: the training images are split into pages. Each page holds whole images and fits in one storage binding. Each bind group that reads the images has one copy for each page. `_writeTrainUniforms(u, ci)` binds the page of camera `ci` (`_usePage`). The error now comes only if one image is larger than the binding limit, or if all images are larger than `maxBufferSize`. New option `trainer.targetPageBytes` sets a smaller page for tests.
 - Test (synthetic data, software GPU): before training, the score of each of the 12 cameras is identical with 1, 4 and 12 pages. After 200 steps: 1 page 18.75 and 18.83 dB, 4 pages 18.63 and 18.70 dB (normal run-to-run variation), with the same speed.
+
+### v0.2.0: fast phone preview
+
+- `src/sfm/sfm.js`: new option `siftRescue: false`. It skips the second SIFT pass on feature-poor images. On the phone this pass took 14.6 s of 27 s.
+- The app also uses the existing options `graph: 'walk'` and `finalTrials: 1` for the preview.

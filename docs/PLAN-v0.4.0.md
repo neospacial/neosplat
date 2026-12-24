@@ -25,11 +25,23 @@ Phone: Samsung Galaxy Z Flip5 (SM-F731U1), Adreno 740 GPU, Opera Mobile 104 (Chr
 | Accurate, 80 frames | v0.1.3 | Failed: training images 166 MB, binding limit 134 MB. Corrected in v0.1.4, not tested yet. |
 | SIFT, 100 frames | v0.1.2 | 19.5 s, 1,178 features for each frame |
 
-We do not know yet how the 15 minutes are divided between the steps.
+Step times from the v0.1.5 logs, 80 frames of the same video:
+
+| Step | Fast | Accurate |
+| --- | --- | --- |
+| Read the video | 17 s | 18 s |
+| Prepare the frames | 7 s | 9 s |
+| Find details (SIFT) | 27 s (second pass 15 s) | 74 s |
+| Compare the frames (2,260 pairs) | 80 s | 750 s |
+| Solve the cameras | 88 s (second trial 41 s) | 220 s |
+| Training | 309 s (8,006 steps, 25.9 each second) | Stopped. Estimate 30 min. |
+| Total | 8:48 | |
+
+v0.2.0 Preview, software GPU, 2 test videos, 54 frames: 1,142 pairs to 551, compare 182 s to 88 s, solve 68 s to 46 s, 54 of 54 cameras. Not measured on the phone yet.
 
 ## Phases
 
-1. **v0.1.5: measure.** Add a time for each step to the log, and a "Save log" button. Add "Save video" for videos that the app recorded, so that the PC can use them. Get one log from Fast and one from Accurate on the phone.
+1. **v0.1.5: measure.** Done. Add a time for each step to the log, and a "Save log" button. Add "Save video" for videos that the app recorded, so that the PC can use them. Get one log from Fast and one from Accurate on the phone.
 2. **v0.2: fast preview.** Change Fast to "Preview". Make it as fast as possible on the phone. Start with the slowest step in the measured log. Options: fewer frames, smaller images, fewer training steps, a smaller focal search, find features while the video loads. Target: a preview in 3 minutes.
 3. **v0.3: capture guide.** While recording: tell the user to move more slowly when the frames become blurred. After the preview: show the camera path around the object, and the directions that have no frames. Tell the user to record a new video for each gap. Then make the preview again with all videos.
 4. **v0.4: PC run.** Change Accurate to "PC". Use the Standard solver, all sharp frames, large images and many steps. Add a project file with the videos, so the PC can open all of them at once.

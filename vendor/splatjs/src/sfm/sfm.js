@@ -454,7 +454,8 @@ async function runSfMOnce(images, log, sampleColor, opts = {}) {
   // frames starve registration (playroom: 150/225 -> 209/225). ONLY the
   // starved images: fine-scale features on rich images once flooded the
   // contrast-sorted cap and warped truck to 8.5% ATE (note above).
-  if (useSift && (opts.siftFirstOctave ?? 0) >= 0) {
+  // neosplat change: opts.siftRescue === false skips this second pass (the fast phone preview)
+  if (useSift && (opts.siftFirstOctave ?? 0) >= 0 && opts.siftRescue !== false) {
     // density, not an absolute count: fewer than one keypoint per ~700
     // feature-scale pixels marks a starved image. An absolute threshold
     // dragged camping's small video frames into the rescue and the
