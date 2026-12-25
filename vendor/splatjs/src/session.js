@@ -811,7 +811,9 @@ export class Session {
         if (data[b + 13] > -15 && test(data[b], data[b + 1], data[b + 2])) { data[b + 13] = -20; k++; }
       }
       if (k) T.device.queue.writeBuffer(T.bufParams, 0, data, 0, n * T.stride);
-      this._log(`near-camera filter: removed ${k} of ${n} splats (nearer than ${frac} x the median depth)`);
+      // diagnostics: how many live splats a wider limit would catch
+      const wide = [0.5, 0.75].map((f) => { const tw = this._nearCamTest(f); let c = 0; for (let i = 0; i < n; i++) { const b = i * T.stride; if (data[b + 13] > -15 && tw(data[b], data[b + 1], data[b + 2])) c++; } return `${f}x: ${c}`; });
+      this._log(`near-camera filter: removed ${k} of ${n} splats (nearer than ${frac} x the median depth); still in view and nearer than ${wide.join(', ')}`);
       return k;
     });
   }

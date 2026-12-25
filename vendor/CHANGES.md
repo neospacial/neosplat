@@ -35,3 +35,7 @@
 - Phone test v0.2.0: the preview PLY is usable, but from some directions splats very near the camera block the view.
 - `src/session.js`: new option `nearCull` (a fraction) and new methods `_nearCamTest()` and `cullNearCameras()`. A splat is a floater if it is in the view of a training camera, in front of it, and nearer than `nearCull` × the median depth of the solved points for that camera. At the end of training, the floaters get opacity 0 (not drawn, not in the PLY). During refine, the same test relocates them (through `trainer.hullKill`).
 - Test (synthetic data, software GPU): no splat removed from the clean scene, and the score did not change (21.09 dB). With 200 floaters put in front of one camera: score 21.75 to 15.84 dB, the filter removed 200 splats, score 21.44 dB.
+
+### v0.2.2: diagnostics
+
+- `src/session.js`: the near-camera filter log also gives the number of live splats in view and nearer than 0.5 and 0.75 × the median depth. Phone test v0.2.1: the filter removed 0 of 59,024 splats at 0.25. Synthetic scene, software GPU: 0 at 0.5, 1,562 good splats at 0.75 (thus 0.75 is too wide).

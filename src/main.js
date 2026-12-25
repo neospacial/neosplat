@@ -183,6 +183,8 @@ $('ply').onclick = async () => {
   } catch (e) { $('sub').textContent = 'The file was not saved. ' + e.message; }
   if (was) { run.fresh = true; S.start(); } b.disabled = false; b.textContent = 'Save PLY';
 };
+// A hidden page runs slowly (the browser throttles it) and loses the screen wake lock. Log it, and take the lock again.
+document.addEventListener('visibilitychange', () => { if (!run) return; log(`page ${document.hidden ? 'hidden' : 'visible'} at ${clock((performance.now() - run.t0) / 1000)}`); if (!document.hidden && (!S || S.training || !run.t2)) hold(); });
 async function hold() { try { if (!wake && navigator.wakeLock) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); } } catch { /* not available */ } }
 function release() { if (wake) wake.release().catch(() => {}); wake = null; }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S && S.training) hold(); });
