@@ -510,6 +510,11 @@ export class Session {
     this._applyTrainingSplit(extra);
 
     if (masked && this.splatTest) this.trainer.hullKill = this.splatTest;
+    // neosplat change: refine also relocates splats that float near a camera
+    if (this.opts.nearCull > 0) {
+      const near = this._nearCamTest(this.opts.nearCull), prev = this.trainer.hullKill;
+      if (near) this.trainer.hullKill = prev ? (x, y, z, sc) => prev(x, y, z, sc) || near(x, y, z) : (x, y, z) => near(x, y, z);
+    }
     if (this._appendedSeed && this._appendedSeed.protectIters > 0) this.trainer.protect = { from: this._appendedSeed.from, to: this._appendedSeed.to, until: this._appendedSeed.protectIters };
     if (this._appendedSeed && this._appendedSeed.freezePos) { this.trainer.setFreezePos(this._appendedSeed.from, this._appendedSeed.to); this._log(`seed rows ${this._appendedSeed.from}-${this._appendedSeed.to} keep their positions`); }
     this._stage({ stage: 'seed', done: 1, total: 1, detail: { splats: this.model.n } });
@@ -752,12 +757,64 @@ export class Session {
     if (!this.trainer) return;
     this.training = false;
     this._log(`training finished early at ${this.trainer.iter} iterations`);
+    await this.cullNearCameras();
     await this._emitMetrics(true);
     this._camDriftDone();
     this._em.emit('event', { kind: 'train-complete', iter: this.trainer.iter, splats: this.trainer.n });
   }
 
   _maxIters() { return this.opts.maxIters ?? 60000; }
+
+  /** neosplat change: a test for floaters near the cameras. A point is a floater
+   *  if it is in the view of a training camera, in front of it, and nearer than
+   *  frac x that camera's median depth of the solved points. Null without cameras. */
+  _nearCamTest(frac) {
+    const T = this.trainer, pts = this.recon && this.recon.points;
+    if (!frac || !T || !T.camMeta || !pts || !pts.length) return null;
+    const step = Math.max(1, Math.floor(pts.length / 4000));
+    const cams = [];
+    for (const m of T.camMeta) {
+      const R = m.R, t = m.t, z = [];
+      for (let k = 0; k < pts.length; k += step) {
+        const X = pts[k].X, d = R[6] * X[0] + R[7] * X[1] + R[8] * X[2] + t[2];
+        if (d > 0) z.push(d);
+      }
+      if (z.length < 10) continue;
+      z.sort((a, b) => a - b);
+      cams.push({ R, t, f: m.f, fy: m.fy || m.f, cx: m.cx, cy: m.cy, w: m.w, h: m.h, near: frac * z[z.length >> 1] });
+    }
+    if (!cams.length) return null;
+    return (x, y, z) => {
+      for (const c of cams) {
+        const R = c.R, t = c.t, d = R[6] * x + R[7] * y + R[8] * z + t[2];
+        if (d <= 0 || d >= c.near) continue;
+        const u = c.f * (R[0] * x + R[1] * y + R[2] * z + t[0]) / d + c.cx;
+        const v = c.fy * (R[3] * x + R[4] * y + R[5] * z + t[1]) / d + c.cy;
+        if (u > -0.1 * c.w && u < 1.1 * c.w && v > -0.1 * c.h && v < 1.1 * c.h) return true;
+      }
+      return false;
+    };
+  }
+
+  /** neosplat change: set the opacity of the floaters near the cameras to zero
+   *  (opts.nearCull or frac). A dead splat is not drawn, not exported, and the
+   *  next refine relocates it. Returns the number of splats removed. */
+  cullNearCameras(frac = this.opts.nearCull) {
+    if (!frac || !this.trainer) return Promise.resolve(0);
+    return this._locked(async () => {
+      const T = this.trainer, test = this._nearCamTest(frac);
+      if (!test) return 0;
+      const { data, n } = await T.readGaussians();
+      let k = 0;
+      for (let i = 0; i < n; i++) {
+        const b = i * T.stride;
+        if (data[b + 13] > -15 && test(data[b], data[b + 1], data[b + 2])) { data[b + 13] = -20; k++; }
+      }
+      if (k) T.device.queue.writeBuffer(T.bufParams, 0, data, 0, n * T.stride);
+      this._log(`near-camera filter: removed ${k} of ${n} splats (nearer than ${frac} x the median depth)`);
+      return k;
+    });
+  }
 
   /** The GPU vanished under us (iOS reclaims WebGPU devices from backgrounded
    *  tabs; drivers reset). Training stops — the splats lived on the dead
@@ -860,6 +917,7 @@ export class Session {
     if (this.training && trainer.iter >= this._maxIters()) {
       this.training = false;
       this._log(`training complete at ${trainer.iter} iterations`);
+      await this.cullNearCameras();
       await this._emitMetrics(true);
       // emitted AFTER the final readback: listeners typically call metrics()
       // right away, which must not interleave with ours on the staging buffer

@@ -29,3 +29,9 @@
 
 - `src/sfm/sfm.js`: new option `siftRescue: false`. It skips the second SIFT pass on feature-poor images. On the phone this pass took 14.6 s of 27 s.
 - The app also uses the existing options `graph: 'walk'` and `finalTrials: 1` for the preview.
+
+### v0.2.1: floaters near the cameras
+
+- Phone test v0.2.0: the preview PLY is usable, but from some directions splats very near the camera block the view.
+- `src/session.js`: new option `nearCull` (a fraction) and new methods `_nearCamTest()` and `cullNearCameras()`. A splat is a floater if it is in the view of a training camera, in front of it, and nearer than `nearCull` × the median depth of the solved points for that camera. At the end of training, the floaters get opacity 0 (not drawn, not in the PLY). During refine, the same test relocates them (through `trainer.hullKill`).
+- Test (synthetic data, software GPU): no splat removed from the clean scene, and the score did not change (21.09 dB). With 200 floaters put in front of one camera: score 21.75 to 15.84 dB, the filter removed 200 splats, score 21.44 dB.

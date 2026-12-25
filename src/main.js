@@ -130,7 +130,7 @@ $('go').onclick = async () => {
     const steps = num('steps', o.steps), vw = Math.min(1280, Math.ceil(Math.max(innerWidth, innerHeight) * Math.min(devicePixelRatio, 1.5)));
     if (S) { S.dispose(); S = null; }
     const s = S = createSession({
-      maxIters: steps, initTarget: Math.min(60000, num('splats', o.splats) / 2), evalHoldEvery: 1000, maxViewW: vw, maxViewH: vw, lowMem: true, gpuChunkMs: 150,
+      maxIters: steps, initTarget: Math.min(60000, num('splats', o.splats) / 2), evalHoldEvery: 1000, nearCull: P.has('near') ? +P.get('near') : 0.25, maxViewW: vw, maxViewH: vw, lowMem: true, gpuChunkMs: 150,
       sfm: { ...solveTierOpts(o.tier), ...(o.sfm || {}), workers: Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 1)), uiYield: true, pairMinInliers: 100, pairMinInliersAdj: 15 },
       frames: { featMaxDim: 960, trainMaxDim: num('px', o.px) }, trainer: { shDeg: o.sh, maxSplats: num('splats', o.splats), capMult: 8 }
     });
@@ -179,7 +179,7 @@ $('saveLog').onclick = () => save(new Blob([`neosplat v${V}\n${navigator.userAge
 $('ply').onclick = async () => {
   const b = $('ply'), was = S.training; b.disabled = true; b.textContent = 'Saving';
   try {
-    S.pause(); save(await S.exportPlyBlob(), `neosplat-v${V}-${stamp()}.ply`); run.saved = true;
+    S.pause(); await S.cullNearCameras(); save(await S.exportPlyBlob(), `neosplat-v${V}-${stamp()}.ply`); run.saved = true;
   } catch (e) { $('sub').textContent = 'The file was not saved. ' + e.message; }
   if (was) { run.fresh = true; S.start(); } b.disabled = false; b.textContent = 'Save PLY';
 };

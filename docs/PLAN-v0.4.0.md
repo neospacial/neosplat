@@ -37,7 +37,7 @@ Step times from the v0.1.5 logs, 80 frames of the same video:
 | Training | 309 s (8,006 steps, 25.9 each second) | Stopped. Estimate 30 min. |
 | Total | 8:48 | |
 
-v0.2.0 Preview, software GPU, 2 test videos, 54 frames: 1,142 pairs to 551, compare 182 s to 88 s, solve 68 s to 46 s, 54 of 54 cameras. Not measured on the phone yet.
+v0.2.0 Preview on the phone, same video, 60 frames: total 2:28 (Fast 8:48). Read 16 s, prepare 6 s, SIFT 9 s, compare 623 pairs 5 s, solve 32 s (60 of 60 cameras, 0.32 px), training 81 s (3,000 steps, 37 each second). The PLY is usable as a preview. Problem: floaters near the cameras block the view from some directions. v0.2.1 removes them.
 
 ## Phases
 
