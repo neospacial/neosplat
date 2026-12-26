@@ -1,4 +1,5 @@
 import { createSession, solveTierOpts, extractSharpFrames } from '../vendor/splatjs/src/index.js';
+import { coverage } from './cover.js';
 const V = __VERSION__, $ = id => document.getElementById(id), P = new URLSearchParams(location.search);
 const num = (k, d) => P.has(k) && +P.get(k) > 0 ? +P.get(k) : d;
 const Q = {
@@ -7,7 +8,7 @@ const Q = {
   fast: { px: 640, steps: 3000, more: 3000, tier: 'quick', sh: 0, splats: 150000, frames: 60, sfm: { graph: 'walk', siftRescue: false, finalTrials: 1 }, text: 'Preview: a fast splat on the phone. Use it to check the video.' },
   fine: { px: 960, steps: 15000, more: 10000, tier: 'standard', sh: 1, splats: 300000, frames: 140, text: 'Accurate: for a PC. On a phone it can take more than 30 minutes.' }
 };
-let vids = [], q = 'fast', S = null, run = null, wake = null, nextId = 1;
+let vids = [], q = 'fast', S = null, run = null, wake = null, nextId = 1, cov = null, lastGap = '';
 const say = (a, b = '') => { $('st').textContent = a; $('sub').textContent = b; };
 const bar = f => { $('bar').style.width = Math.round(100 * Math.min(1, Math.max(0, f || 0))) + '%'; };
 const n0 = x => Math.round(x).toLocaleString('en-US'), clock = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
@@ -34,6 +35,7 @@ function paint() {
     x.onclick = () => { URL.revokeObjectURL(v.url); vids = vids.filter(o => o !== v); paint(); };
     if (!v.rec) d.append(m, t); d.append(x); L.append(d);
   }
+  $('hint').hidden = !lastGap || !vids.length; $('hint').textContent = lastGap;
   $('go').disabled = !vids.length || !navigator.gpu;
   for (const b of $('q').children) b.setAttribute('aria-pressed', b.dataset.q === q);
   $('qt').textContent = Q[q].text;
@@ -154,6 +156,9 @@ $('go').onclick = async () => {
     });
     s.on('event', e => { if (run === me && e.kind === 'train-complete') { status(true); release(); } if (run === me && /lost/.test(e.kind || '')) end(new Error('The GPU stopped. Use Preview, and close other apps.')); });
     await s.seed(); ok();
+    cov = coverage(s.trainer.camMeta, s.recon.points.map(p => p.X));
+    log(`coverage: sides ${cov.sides.join(' ')} (front first, to the right), top ${cov.top}, height ${cov.elev[0]} to ${cov.elev[1]} deg, gaps: ${cov.gaps.join(', ') || 'none'}`);
+    guide(cov);
     view(s); $('view').style.visibility = ''; $('acts').hidden = false; $('info').hidden = false; $('info').textContent = me.note;
     me.t2 = performance.now(); step('4 of 4. Train'); s.start(); status();
   } catch (e) { if (e !== STOP && run === me) end(e); }
@@ -170,7 +175,7 @@ function status(done) {
   bar(m.iter / max); $('barw').hidden = !!done; $('pause').hidden = !!done; $('more').hidden = !done; $('pause').textContent = S.training ? 'Pause' : 'Continue';
 }
 function end(e) { leave(); fail(e.message || String(e)); console.error(e); }
-function leave() { if (run) run.ac.abort(); run = null; release(); if (S) { try { S.dispose(); } catch { /* already stopped */ } S = null; } $('work').hidden = true; $('home').hidden = false; paint(); }
+function leave() { cov = null; $('ring').hidden = $('dots').hidden = $('gap').hidden = true; if (run) run.ac.abort(); run = null; release(); if (S) { try { S.dispose(); } catch { /* already stopped */ } S = null; } $('work').hidden = true; $('home').hidden = false; paint(); }
 $('back').onclick = () => { if (S && S.trainer && !(run && run.saved) && !confirm('Go back? The splat is not saved.')) return; leave(); };
 $('pause').onclick = () => { if (S.training) { S.pause(); release(); } else { run.fresh = true; S.start(); hold(); } status(); };
 $('more').onclick = () => { run.saved = false; run.fresh = true; S.continueFor(num('steps', Q[q].more)); hold(); status(); };
@@ -189,6 +194,37 @@ async function hold() { try { if (!wake && navigator.wakeLock) { wake = await na
 function release() { if (wake) wake.release().catch(() => {}); wake = null; }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S && S.training) hold(); });
 
+/* ---------- capture guide ---------- */
+// The ring shows the 8 sides around the object, seen from above. Yellow: the side has frames. The dot in the center: frames from above.
+// The mark at the bottom is the start of the video (the front).
+function guide(c) {
+  $('ring').hidden = $('dots').hidden = false; ring(c);
+  const sides = c.gaps.filter(x => x !== 'top'), top = c.gaps.includes('top');
+  let t = sides.length >= 5 ? 'Most sides have no frames. Go all around the object.' + (top ? ' Also film from above.' : '')
+    : sides.length ? `No frames from the ${sides.join(', ')}${top ? ' and top' : ''}.` : top ? 'No frames from the top.' : 'All sides have frames.';
+  if (!c.heights && !top) t += ' Record also from higher or lower.';
+  if (c.gaps.length || !c.heights) t += ' Then tap Back, add the video and make the splat again.';
+  $('gap').textContent = t; $('gap').hidden = false;
+  lastGap = c.gaps.length || !c.heights ? 'Last preview: ' + t.split(' Then')[0] : '';
+}
+function ring(c) {
+  const R = $('ring'), k = Math.min(devicePixelRatio, 2), n = 88; R.width = R.height = n * k;
+  const g = R.getContext('2d'), m = n * k / 2, ro = m - 4 * k, ri = m * .5, max = Math.max(1, ...c.sides);
+  g.clearRect(0, 0, n * k, n * k);
+  for (let i = 0; i < 8; i++) {
+    // side i is at i x 45 degrees to the right of the front. Front at the bottom (toward the user), right side at the right.
+    // canvas angle (y down): front at the bottom (90 degrees), right side at 0 degrees
+    const a = Math.PI / 2 - i * Math.PI / 4, a0 = a - Math.PI / 8 + .04, a1 = a + Math.PI / 8 - .04;
+    g.beginPath(); g.arc(m, m, ro, a0, a1); g.arc(m, m, ri, a1, a0, true); g.closePath();
+    g.fillStyle = c.sides[i] ? `rgba(255,214,10,${.45 + .55 * c.sides[i] / max})` : '#3a3a3c'; g.fill();
+  }
+  g.beginPath(); g.arc(m, m, ri - 6 * k, 0, 7); g.fillStyle = c.top ? '#ffd60a' : '#3a3a3c'; g.fill();
+  g.beginPath(); g.moveTo(m, n * k); g.lineTo(m - 4 * k, n * k - 5 * k); g.lineTo(m + 4 * k, n * k - 5 * k); g.fillStyle = '#fff'; g.fill();
+}
+// The browser clears a 2D canvas when the GPU process restarts. Draw it again.
+$('ring').addEventListener('contextrestored', () => { if (cov) ring(cov); });
+$('dots').addEventListener('contextrestored', () => draw());
+
 /* ---------- 3D view ---------- */
 let C = null;
 const mul = (a, b) => [0, 1, 2].flatMap(i => [0, 1, 2].map(j => a[i * 3] * b[j] + a[i * 3 + 1] * b[3 + j] + a[i * 3 + 2] * b[6 + j]));
@@ -204,7 +240,13 @@ function size() {
   if (!C || !S || !S.trainer) return; const k = Math.min(devicePixelRatio, 1.5, S.opts.maxViewW / Math.max(innerWidth, innerHeight)), w = $('view');
   w.width = Math.max(2, Math.floor(innerWidth * k)); w.height = Math.max(2, Math.floor(innerHeight * k)); draw();
 }
-function draw() { if (C && S && S.trainer) { const w = $('view').width, h = $('view').height; S.view.setCamera({ R: C.R, t: C.t, f: C.f * Math.min(w, h), cx: w / 2, cy: h * .45, w, h }); } }
+function draw() { if (C && S && S.trainer) { const w = $('view').width, h = $('view').height; S.view.setCamera({ R: C.R, t: C.t, f: C.f * Math.min(w, h), cx: w / 2, cy: h * .45, w, h }); dots(w, h); } }
+// The camera positions of the frames, as small yellow dots on the 3D view.
+function dots(w, h) {
+  const c = $('dots'); if (!cov) return; if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  const g = c.getContext('2d'), f = C.f * Math.min(w, h), r = Math.max(2, Math.min(w, h) / 160); g.clearRect(0, 0, w, h); g.fillStyle = '#ffd60a';
+  for (const p of cov.pos) { const x = ap(C.R, p).map((v, i) => v + C.t[i]); if (x[2] < .01) continue; g.beginPath(); g.arc(f * x[0] / x[2] + w / 2, f * x[1] / x[2] + h * .45, r, 0, 7); g.fill(); }
+}
 addEventListener('resize', size);
 const pt = new Map(), vw = $('view');
 // Rotate the camera around the target: x_cam = R (x - at) + p, where p is the target in camera space.

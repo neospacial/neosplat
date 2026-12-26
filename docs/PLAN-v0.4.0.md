@@ -37,13 +37,15 @@ Step times from the v0.1.5 logs, 80 frames of the same video:
 | Training | 309 s (8,006 steps, 25.9 each second) | Stopped. Estimate 30 min. |
 | Total | 8:48 | |
 
-v0.2.0 Preview on the phone, same video, 60 frames: total 2:28 (Fast 8:48). Read 16 s, prepare 6 s, SIFT 9 s, compare 623 pairs 5 s, solve 32 s (60 of 60 cameras, 0.32 px), training 81 s (3,000 steps, 37 each second). The PLY is usable as a preview. Problem: floaters near the cameras block the view from some directions. v0.2.1 removes them.
+v0.2.0 Preview on the phone, same video, 60 frames: total 2:28 (Fast 8:48). Read 16 s, prepare 6 s, SIFT 9 s, compare 623 pairs 5 s, solve 32 s (60 of 60 cameras, 0.32 px), training 81 s (3,000 steps, 37 each second). The PLY is usable as a preview. Problem: floaters block the view from some directions.
+
+v0.2.1 and v0.2.2 on the phone: the near-camera filter removed 0 splats at 0.25 × the median depth. Only 14 splats were nearer than 0.5 ×. The user found that the floaters are only in directions that the video did not cover. Thus the filter is not the solution. More directions in the capture are the solution (v0.3). The filter stays at 0.25 as a safety limit. At 0.75 ×, it would remove good splats (1,562 in the synthetic scene, 16,161 on the phone).
 
 ## Phases
 
 1. **v0.1.5: measure.** Done. Add a time for each step to the log, and a "Save log" button. Add "Save video" for videos that the app recorded, so that the PC can use them. Get one log from Fast and one from Accurate on the phone.
 2. **v0.2: fast preview.** Change Fast to "Preview". Make it as fast as possible on the phone. Start with the slowest step in the measured log. Options: fewer frames, smaller images, fewer training steps, a smaller focal search, find features while the video loads. Target: a preview in 3 minutes.
-3. **v0.3: capture guide.** While recording: tell the user to move more slowly when the frames become blurred. After the preview: show the camera path around the object, and the directions that have no frames. Tell the user to record a new video for each gap. Then make the preview again with all videos.
+3. **v0.3: capture guide.** v0.3.0 does the part after the preview: a ring that shows the 8 sides and the top, yellow dots for the camera positions in the 3D view, and a text that names the sides with no frames. While recording: tell the user to move more slowly when the frames become blurred. After the preview: show the camera path around the object, and the directions that have no frames. Tell the user to record a new video for each gap. Then make the preview again with all videos.
 4. **v0.4: PC run.** Change Accurate to "PC". Use the Standard solver, all sharp frames, large images and many steps. Add a project file with the videos, so the PC can open all of them at once.
 5. **v0.5: accurate solver (PC).** Solve the lens center (`cx`, `cy`) and correct the rolling shutter, as in plan v0.3.0, phase 2.
 6. **v0.6: dense depth (PC).** Move `tools/mvs.py` to WebGPU, as in plan v0.3.0, phase 3.

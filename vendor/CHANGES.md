@@ -39,3 +39,7 @@
 ### v0.2.2: diagnostics
 
 - `src/session.js`: the near-camera filter log also gives the number of live splats in view and nearer than 0.5 and 0.75 × the median depth. Phone test v0.2.1: the filter removed 0 of 59,024 splats at 0.25. Synthetic scene, software GPU: 0 at 0.5, 1,562 good splats at 0.75 (thus 0.75 is too wide).
+
+### v0.3.0
+
+- No change to the vendor code. The capture guide is in `src/cover.js` and `src/main.js`.
