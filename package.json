@@ -1,12 +1,12 @@
 {
   "name": "neosplat",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
     "test": "npm run test:math && npm run test:bad && npm run test:app",
-    "test:math": "node vendor/splatjs/tests/unit/run.mjs && node tools/ba_errors.mjs && node tools/test_cover.mjs",
+    "test:math": "node vendor/splatjs/tests/unit/run.mjs && node tools/ba_errors.mjs && node tools/test_cover.mjs && node tools/test_live.mjs",
     "test:bad": "python3 tools/e2e.py bad",
     "test:app": "python3 tools/e2e.py run",
     "test:accuracy": "python3 tools/solve_accuracy.py",

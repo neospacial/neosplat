@@ -1,5 +1,6 @@
 import { createSession, solveTierOpts, extractSharpFrames } from '../vendor/splatjs/src/index.js';
 import { coverage } from './cover.js';
+import { focus, gray, blurTracker } from './live.js';
 const V = __VERSION__, $ = id => document.getElementById(id), P = new URLSearchParams(location.search);
 const num = (k, d) => P.has(k) && +P.get(k) > 0 ? +P.get(k) : d;
 const Q = {
@@ -82,7 +83,7 @@ $('openCam').onclick = async () => {
   try { await cv.play(); } catch (e) { console.warn(e); }
   cs.getVideoTracks()[0].onended = () => { if (cs) camErr('The camera stopped.'); };
 };
-const closeCam = () => { clearInterval(tick); if (cs) cs.getTracks().forEach(t => { t.onended = null; t.stop(); }); cs = rec = null; cv.srcObject = null; $('rec').classList.remove('on'); $('cam').hidden = true; $('home').hidden = false; paint(); };
+const closeCam = () => { clearInterval(tick); $('lock').classList.remove('warn'); if (cs) cs.getTracks().forEach(t => { t.onended = null; t.stop(); }); cs = rec = null; cv.srcObject = null; $('rec').classList.remove('on'); $('cam').hidden = true; $('home').hidden = false; paint(); };
 $('camX').onclick = () => { if (rec) { rec.drop = true; rec.stop(); } else closeCam(); };
 function recorder(stream) {
   const types = ['video/mp4;codecs=avc1.640028', 'video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].filter(m => MediaRecorder.isTypeSupported(m));
@@ -102,8 +103,16 @@ $('rec').onclick = async () => {
     R.ondataavailable = e => { if (e.data.size) parts.push(e.data); };
     R.onerror = e => { R.drop = true; camErr('Recording stopped. ' + ((e.error && e.error.message) || '')); };
     R.onstop = () => { const keep = !R.drop && parts.length; closeCam(); if (keep) add(new Blob(parts, { type: R.mimeType || 'video/mp4' }), 'Video ' + nextId, true); };
-    $('rec').classList.add('on'); const t0 = performance.now();
-    tick = setInterval(() => { $('time').textContent = clock((performance.now() - t0) / 1000); }, 250);
+    $('rec').classList.add('on'); const t0 = performance.now(), sharp = blurTracker(), was = $('lock').textContent;
+    const cnv = document.createElement('canvas'), g = cnv.getContext('2d', { willReadFrequently: true });
+    R.addEventListener('stop', () => log(`recording: ${clock((performance.now() - t0) / 1000)}, blurred ${Math.round(100 * sharp.blurred)}% of the time`));
+    tick = setInterval(() => {
+      $('time').textContent = clock((performance.now() - t0) / 1000);
+      // Blur check on a small copy of the live image, 4 times each second.
+      const vw = cv.videoWidth, vh = cv.videoHeight; if (!vw || !vh) return;
+      const w = 128, h = Math.max(8, Math.round(128 * vh / vw)); if (cnv.width !== w || cnv.height !== h) { cnv.width = w; cnv.height = h; }
+      try { g.drawImage(cv, 0, 0, w, h); const b = sharp.push(focus(gray(g.getImageData(0, 0, w, h).data, w * h), w, h)); $('lock').textContent = b ? 'Slower' : was; $('lock').classList.toggle('warn', b); } catch { /* no frame yet */ }
+    }, 250);
   } catch (e) { rec = null; camErr(e.message || String(e)); }
   finally { arming = false; }
 };

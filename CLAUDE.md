@@ -22,7 +22,7 @@ Read `docs/PLAN-v0.4.0.md` before you start a phase.
 | Command | Use | Time on a software GPU |
 | --- | --- | --- |
 | `npm run build` | Make `index.html` and the `dist` copy | 1 s |
-| `npm run test:math` | Solver math, the effect of lens errors, and the capture coverage | 10 s |
+| `npm run test:math` | Solver math, the effect of lens errors, the capture coverage and the blur check | 10 s |
 | `npm run test:bad` | Bad input files and camera recording | 20 s |
 | `npm run test:app` | Two videos to a splat, 3D view and PLY file | 6 to 9 min |
 | `npm run test:accuracy` | Camera error against 12 known cameras, and gradients | 3 min |
@@ -33,7 +33,7 @@ Set `NEOSPLAT_GPU=1` to run a test on the real GPU in Google Chrome. It is much 
 
 ## Files
 
-- `src/main.js`: the full app (home, camera, pipeline, 3D view, capture guide). `src/cover.js`: the sides around the object that have frames. `src/index.html`: page and styles.
+- `src/main.js`: the full app (home, camera, pipeline, 3D view, capture guide). `src/cover.js`: the sides around the object that have frames. `src/live.js`: the blur check while recording. `src/index.html`: page and styles.
 - `build.mjs`: puts the app, the workers and the licenses into one file.
 - `vendor/splatjs/`: Splat.js, commit a84620c. Important files: `src/session.js`, `src/sfm/sfm.js`, `src/sfm/ba.js` (solver), `src/gs/init.js` (seed splats), `src/gs/trainer.js`, `src/io/video.js` (sharp frames).
 - `tools/`: tests. `tools/mvs.py` is the Python prototype of dense depth.

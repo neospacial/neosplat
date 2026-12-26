@@ -43,3 +43,7 @@
 ### v0.3.0
 
 - No change to the vendor code. The capture guide is in `src/cover.js` and `src/main.js`.
+
+### v0.3.1
+
+- No change to the vendor code. `src/live.js` copies the focus score of `src/io/video.js` for the live blur check.
