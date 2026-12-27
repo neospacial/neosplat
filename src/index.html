@@ -43,8 +43,9 @@ input[type=file]{position:absolute;opacity:0;width:1px;height:1px}label.btn{disp
 <div id="warn" hidden></div><div id="err" role="alert" hidden></div>
 <div id="list"></div>
 <p id="hint" hidden></p>
-<div class="row"><button id="openCam">Camera</button><label class="btn">Add files<input id="file" type="file" accept="video/*" multiple></label></div>
-<div><div class="seg" id="q" role="group" aria-label="Quality"><button data-q="fast">Preview</button><button data-q="fine">Accurate</button></div><p id="qt" style="margin-top:8px;font-size:14px"></p></div>
+<button id="saveProj" hidden>Save project</button>
+<div class="row"><button id="openCam">Camera</button><label class="btn">Add files<input id="file" type="file" accept="video/*,.zip,application/zip" multiple></label></div>
+<div><div class="seg" id="q" role="group" aria-label="Quality"><button data-q="fast">Preview</button><button data-q="pc">PC</button></div><p id="qt" style="margin-top:8px;font-size:14px"></p></div>
 <button class="main" id="go">Make splat</button>
 </main>
 <div id="cam" hidden><video autoplay muted playsinline></video><div class="top"><span class="pill" id="lock"></span><span class="pill" id="time">0:00</span></div>

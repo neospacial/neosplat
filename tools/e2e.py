@@ -6,7 +6,7 @@ PHONE = dict(viewport={'width': 390, 'height': 844}, device_scale_factor=1, perm
 # Headless Chromium cannot show a WebGPU canvas, so this renders to a texture and reads it back.
 SNAP = """async()=>{const S=__ns.S,v=S.view,c=document.getElementById('view'),w=c.width,h=c.height,d=S.trainer.device,F=S.trainer.canvasFormat;const tx=d.createTexture({size:[w,h],format:F,usage:17});const old=v.ctx;v.ctx={getCurrentTexture:()=>tx};v.renderNow();v.ctx=old;const bpr=Math.ceil(w*4/256)*256,b=d.createBuffer({size:bpr*h,usage:9});const e=d.createCommandEncoder();e.copyTextureToBuffer({texture:tx},{buffer:b,bytesPerRow:bpr},[w,h]);d.queue.submit([e.finish()]);await b.mapAsync(1);const a=new Uint8Array(b.getMappedRange()),g=F.startsWith('bgra')?2:0;const k=document.createElement('canvas');k.width=w;k.height=h;const x=k.getContext('2d'),m=x.createImageData(w,h);let lit=0;for(let y=0;y<h;y++)for(let q=0;q<w;q++){const s=y*bpr+q*4,o=(y*w+q)*4;m.data[o]=a[s+g];m.data[o+1]=a[s+1];m.data[o+2]=a[s+2-g];m.data[o+3]=255;if(a[s]+a[s+1]+a[s+2]>30)lit++}x.putImageData(m,0,0);return [k.toDataURL(),lit/(w*h)]}"""
 def go(pg, base, files, args, limit):
-    pg.goto(f'{base}/index.html?log&{args}'); pg.set_input_files('#file', [str(f) for f in files]); pg.wait_for_timeout(500); pg.tap('#go')
+    pg.goto(f'{base}/index.html?log&q=fast&{args}'); pg.set_input_files('#file', [str(f) for f in files]); pg.wait_for_timeout(500); pg.tap('#go')
     t0 = time.time(); last = ''
     while time.time() - t0 < limit:
         if not pg.is_visible('#work'): return 'HOME ' + pg.inner_text('#err')

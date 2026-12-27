@@ -47,3 +47,8 @@
 ### v0.3.1
 
 - No change to the vendor code. `src/live.js` copies the focus score of `src/io/video.js` for the live blur check.
+
+### v0.4.0
+
+- No change to the vendor code.
+- Tested and removed: `expComp` without `camOpt` in `src/gs/trainer.js`. Synthetic scene, software GPU, 2,500 steps, brightness changes of up to ±8% on the training images: test score 26.97 dB without it, 26.60 dB with it.

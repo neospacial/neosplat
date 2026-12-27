@@ -1,15 +1,17 @@
 import { createSession, solveTierOpts, extractSharpFrames } from '../vendor/splatjs/src/index.js';
 import { coverage } from './cover.js';
 import { focus, gray, blurTracker } from './live.js';
+import { makeZip, readZip } from './project.js';
 const V = __VERSION__, $ = id => document.getElementById(id), P = new URLSearchParams(location.search);
 const num = (k, d) => P.has(k) && +P.get(k) > 0 ? +P.get(k) : d;
 const Q = {
   // Preview: measured on the phone (v0.1.5 log, 80 frames): training 58% of the time, frame comparison 15%, solve 17%.
   // Thus fewer frames and steps, the 'walk' pair graph, no second SIFT pass and one final solve trial.
   fast: { px: 640, steps: 3000, more: 3000, tier: 'quick', sh: 0, splats: 150000, frames: 60, sfm: { graph: 'walk', siftRescue: false, finalTrials: 1 }, text: 'Preview: a fast splat on the phone. Use it to check the video.' },
-  fine: { px: 960, steps: 15000, more: 10000, tier: 'standard', sh: 1, splats: 300000, frames: 140, text: 'Accurate: for a PC. On a phone it can take more than 30 minutes.' }
+  // PC: accuracy first, time is not important. The Standard solver, up to 300 sharp frames, 1280 px images (300 x 1280 x 720 x 4 bytes = 1.1 GB of training images on the GPU) and 30,000 steps.
+  pc: { px: 1280, steps: 30000, more: 10000, tier: 'standard', sh: 3, splats: 1000000, frames: 300, text: 'PC: the accurate splat, from all videos. Use a computer with a good GPU. It can take 30 minutes or more.' }
 };
-let vids = [], q = 'fast', S = null, run = null, wake = null, nextId = 1, cov = null, lastGap = '';
+let vids = [], q = Q[P.get('q')] ? P.get('q') : matchMedia('(pointer: coarse)').matches ? 'fast' : 'pc', S = null, run = null, wake = null, nextId = 1, cov = null, lastGap = '';
 const say = (a, b = '') => { $('st').textContent = a; $('sub').textContent = b; };
 const bar = f => { $('bar').style.width = Math.round(100 * Math.min(1, Math.max(0, f || 0))) + '%'; };
 const n0 = x => Math.round(x).toLocaleString('en-US'), clock = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
@@ -37,12 +39,42 @@ function paint() {
     if (!v.rec) d.append(m, t); d.append(x); L.append(d);
   }
   $('hint').hidden = !lastGap || !vids.length; $('hint').textContent = lastGap;
+  $('saveProj').hidden = !vids.length;
   $('go').disabled = !vids.length || !navigator.gpu;
   for (const b of $('q').children) b.setAttribute('aria-pressed', b.dataset.q === q);
   $('qt').textContent = Q[q].text;
 }
 function add(file, name, rec) { vids.push({ file, name: name || file.name || 'Video ' + nextId, url: URL.createObjectURL(file), id: nextId++, rec: !!rec, stamp: stamp() }); fail(); paint(); }
-$('file').onchange = e => { for (const f of e.target.files) add(f); e.target.value = ''; };
+$('file').onchange = async e => {
+  const list = [...e.target.files]; e.target.value = '';
+  for (const f of list) {
+    if (!/\.zip$/i.test(f.name) && !/zip/.test(f.type)) { add(f); continue; }
+    try { await openProject(f); } catch (x) { fail(`"${f.name}" cannot be opened. ${x.message}`); }
+  }
+};
+/* ---------- project file ---------- */
+// One ZIP file with all videos and project.json. The phone saves it, and the PC opens it with "Add files".
+const ext = f => (/\.(mp4|mov|m4v|webm|mkv)$/i.exec(f.name || '') || [, /webm/.test(f.type) ? 'webm' : 'mp4'])[1].toLowerCase();
+async function openProject(f) {
+  const files = await readZip(f), j = files.find(x => x.name === 'project.json');
+  let meta = {}; try { meta = j ? JSON.parse(await j.blob.text()) : {}; } catch { /* no project data: use the file names */ }
+  const names = {}; for (const v of meta.videos || []) names[v.file] = v.name;
+  const vs = files.filter(x => /\.(mp4|mov|m4v|webm|mkv)$/i.test(x.name));
+  if (!vs.length) throw new Error('It has no video.');
+  for (const x of vs) add(new File([x.blob], x.name.split('/').pop(), { type: /\.webm$/i.test(x.name) ? 'video/webm' : 'video/mp4' }), names[x.name]);
+  if (meta.gaps) lastGap = meta.gaps;
+  log(`project: ${vs.length} videos from "${f.name}"` + (meta.version ? `, made with v${meta.version}` : '')); paint();
+}
+$('saveProj').onclick = async () => {
+  const b = $('saveProj'); if (b.disabled) return; b.disabled = true;
+  try {
+    const list = vids.map((v, i) => ({ v, file: `video${i + 1}.${ext(v.file)}` }));
+    const meta = { app: 'neosplat', version: V, saved: new Date().toISOString(), gaps: lastGap, videos: list.map(({ v, file }) => ({ file, name: v.name, recorded: v.rec, size: v.file.size })) };
+    const zip = await makeZip([{ name: 'project.json', blob: new Blob([JSON.stringify(meta, null, 1)]) }, ...list.map(({ v, file }) => ({ name: file, blob: v.file }))], (d, t) => { b.textContent = `Saving ${Math.round(100 * d / t)}%`; });
+    save(zip, `neosplat-v${V}-${stamp()}-project.zip`); for (const v of vids) v.saved = true;
+  } catch (e) { fail('The project was not saved. ' + e.message); }
+  b.disabled = false; b.textContent = 'Save project';
+};
 $('q').onclick = e => { if (e.target.dataset.q) { q = e.target.dataset.q; paint(); } };
 
 /* ---------- camera ---------- */
