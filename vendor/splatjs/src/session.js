@@ -51,7 +51,8 @@ export function undistortFrames(frames, recon) {
   if (Math.abs(k1) < 0.01 && Math.abs(k2) < 0.01) return false;
   for (const im of frames) {
     const f = recon.fFeat * (im.tw / im.fw);
-    const cx = im.tw / 2, cy = im.th / 2;
+    // neosplat change: the solved lens center (recon.cxFeat, feature scale) when the solver has one
+    const cx = recon.cxFeat != null ? recon.cxFeat * (im.tw / im.fw) : im.tw / 2, cy = recon.cyFeat != null ? recon.cyFeat * (im.th / im.fh) : im.th / 2;
     const src = im.rgb;
     const dst = new Float32Array(src.length);
     for (let y = 0; y < im.th; y++) {

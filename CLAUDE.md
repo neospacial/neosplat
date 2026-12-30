@@ -22,7 +22,7 @@ Read `docs/PLAN-v0.4.0.md` before you start a phase.
 | Command | Use | Time on a software GPU |
 | --- | --- | --- |
 | `npm run build` | Make `index.html` and the `dist` copy | 1 s |
-| `npm run test:math` | Solver math, the effect of lens errors, the capture coverage, the blur check and the project file | 10 s |
+| `npm run test:math` | Solver math, the lens center and rolling-shutter corrections, the capture coverage, the blur check and the project file | 10 s |
 | `npm run test:bad` | Bad input files and camera recording | 20 s |
 | `npm run test:app` | Two videos to a splat, 3D view and PLY file | 6 to 9 min |
 | `npm run test:accuracy` | Camera error against 12 known cameras, and gradients | 3 min |

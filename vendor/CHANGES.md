@@ -52,3 +52,9 @@
 
 - No change to the vendor code.
 - Tested and removed: `expComp` without `camOpt` in `src/gs/trainer.js`. Synthetic scene, software GPU, 2,500 steps, brightness changes of up to ±8% on the training images: test score 26.97 dB without it, 26.60 dB with it.
+
+### v0.5.0: lens center and rolling shutter (PC setting)
+
+- `src/sfm/ba.js`: the global block has 7 values (was 4): log f, k1, k2, log aspect, cx, cy and a rolling-shutter readout time. New options `refinePP`, `ppCenter`, `ppSigma` (weak limit of the lens center near the image center) and `refineRS`, `rsSigma`, `rsStart`, `rsMaxDt`. The problem takes `camTime` (seconds) and `camSeq` (video id). The camera motion for the rolling shutter comes from the neighbor frames at the current poses (`motionNeighbors()`, `rotLog()`). With the options off, the result is the same as before (`tools/ba_errors.mjs`, old cases: same values).
+- `src/sfm/sfm.js`: `runGlobalBA` uses the new options in the passes named "pass" and "final" (not the interim passes, not for rigs or locked intrinsics) when `sfmOpts.refinePP` / `sfmOpts.refineRS` are set. `sfmOpts.frameTime` (frame name → { t, seq }) gives the frame times. The solved lens center goes to all cameras (K) and to the result (`cxFeat`, `cyFeat`, `rollingShutter`). `sfmOpts.ppSigma` is a fraction of the image width.
+- `src/session.js`: `undistortFrames` uses the solved lens center (`recon.cxFeat`, `recon.cyFeat`) when it has one.

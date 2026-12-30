@@ -1348,6 +1348,7 @@ async function runSfMOnce(images, log, sampleColor, opts = {}) {
     /** Joint sparse BA over the whole current reconstruction. Applies the
      *  result (poses, shared f, point positions) and returns the ba result,
      *  or null when the problem is too small / dimensions are mixed. */
+    let rsLast = 0;
     async function runGlobalBA(tag, o = {}) {
       if (registered.size < 8) return null;
       const regList = [...registered].sort((a, b) => a - b);
@@ -1385,9 +1386,15 @@ async function runSfMOnce(images, log, sampleColor, opts = {}) {
       const t0 = performance.now();
       // rigs enter BA as ONE 6-DOF block per rig — no per-face pose exists
       const baRig = rigOf ? regList.map((img) => rigOf[img] ? { id: rigOf[img].id, Rf: rigOf[img].R } : null) : null;
+      // neosplat change (v0.5): the final passes can solve the lens center (sfmOpts.refinePP) and a
+      // rolling-shutter readout time (sfmOpts.refineRS, needs sfmOpts.frameTime: name -> { t, seq })
+      const late = /^(pass|final)/.test(tag) && !rigOf && !sfmOpts.lockIntrinsics;
+      const ft = sfmOpts.frameTime, tm = ft ? regList.map((img) => ft[images[img].name]) : null;
+      const useRS = late && !!sfmOpts.refineRS && !!tm && tm.every((x) => x && Number.isFinite(x.t));
       const res = await bundleAdjust(
         { cams: baCams, points: baPoints, obs: baObs, camRig: baRig,
-          f: K[regList[0]].f, cx: K[regList[0]].cx, cy: K[regList[0]].cy },
+          f: K[regList[0]].f, cx: K[regList[0]].cx, cy: K[regList[0]].cy,
+          camTime: useRS ? tm.map((x) => x.t) : null, camSeq: useRS ? tm.map((x) => x.seq ?? 0) : null },
         { maxIters: o.maxIters ?? 30, huberPx: 1.5 * pxScaleOf(images[0]),
           // lockIntrinsics (2026-09-06, the rig default via session.solve): sliced cubemap
           // faces know f, k1 = k2 = 0 and a square pixel EXACTLY by construction — refining
@@ -1398,12 +1405,22 @@ async function runSfMOnce(images, log, sampleColor, opts = {}) {
           // phones: yield the main thread between LM iterations (uiYield);
           // desktop stays a straight synchronous burn
           yieldFn: sfmOpts.uiYield ? tick : undefined,
+          refinePP: late && !!sfmOpts.refinePP, ppCenter: [images[regList[0]].fw / 2, images[regList[0]].fh / 2],
+          ppSigma: sfmOpts.ppSigma != null ? sfmOpts.ppSigma * images[regList[0]].fw : undefined,   // a fraction of the image width
+          refineRS: useRS, rsStart: rsLast,
           log: o.verbose ? vlog : () => {} });
       vlog(`BA ${tag} (${baCams.length} cams, ${baPoints.length} pts, ${baObs.length} obs) ` +
            `in ${((performance.now() - t0) / 1000).toFixed(1)}s: ` +
            `rms ${res.rmsBefore.toFixed(2)} -> ${res.rmsAfter.toFixed(2)}px, ` +
            `f x${res.fScale.toFixed(4)}, k1 ${res.k1.toFixed(4)}, k2 ${res.k2.toFixed(4)}` +
-           (res.aspect !== 1 ? `, aspect ${res.aspect.toFixed(4)}` : ''));
+           (res.aspect !== 1 ? `, aspect ${res.aspect.toFixed(4)}` : '') +
+           (late && sfmOpts.refinePP ? `, center ${(res.cx - images[regList[0]].fw / 2).toFixed(1)} ${(res.cy - images[regList[0]].fh / 2).toFixed(1)}px` : '') +
+           (useRS ? `, rolling shutter ${(res.rs * 1000).toFixed(1)}ms` : ''));
+      if (useRS) rsLast = res.rs;
+      if (late && sfmOpts.refinePP && (res.cx !== K[regList[0]].cx || res.cy !== K[regList[0]].cy)) {
+        for (let i = 0; i < n; i++) { K[i].cx = res.cx; K[i].cy = res.cy; }
+        refreshNorm();
+      }
       regList.forEach((img, i) => { poses[img] = { R: baCams[i].R, t: baCams[i].t }; });
       if (Math.abs(res.fScale - 1) > 1e-9) {
         for (let i = 0; i < n; i++) K[i].f *= res.fScale;
@@ -1914,7 +1931,7 @@ async function runSfMOnce(images, log, sampleColor, opts = {}) {
       k1: baResult ? baResult.k1 : 0,
       k2: baResult ? baResult.k2 : 0,
       aspect: baResult ? (baResult.aspect ?? 1) : 1,
-      fFeat: K[0].f,
+      fFeat: K[0].f, cxFeat: K[0].cx, cyFeat: K[0].cy, rollingShutter: rsLast,
       rmsBA: baResult ? baResult.rmsAfter : null,
       rigStats: rigOf ? rigStats : undefined,
     };

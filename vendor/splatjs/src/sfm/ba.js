@@ -53,6 +53,17 @@ function cholSolve(L, g, n) {
  * }
  * opts: { maxIters, huberPx, refineDistortion, refineF, refineAspect, log }
  * returns { fScale, f, k1, k2, aspect, rmsBefore, rmsAfter, iters }
+ *
+ * neosplat change (v0.5): two optional global corrections.
+ *  opts.refinePP: solve the lens center (cx, cy) with a weak limit near the
+ *    image center (opts.ppCenter, default the given cx, cy; opts.ppSigma px,
+ *    default 2% of the image width). Returns cx, cy.
+ *  opts.refineRS: solve one rolling-shutter readout time (s, seconds from the
+ *    image center row to the bottom row = rs * (v - cy0) / cy0) from the camera
+ *    motion. Needs problem.camTime (seconds) and optional problem.camSeq (video
+ *    id). The motion of a camera (rotation rate and velocity) comes from its
+ *    neighbor frames in the same video, at the current poses. The point in the
+ *    camera at row time s: p_c(s) = p_c + s (w x p_c - R vel). Returns rs.
  */
 // async since 2026-08-26: opts.yieldFn (phones) lets the UI breathe between
 // LM iterations — one synchronous BA over a 50-camera set is a multi-second
@@ -60,12 +71,17 @@ function cholSolve(L, g, n) {
 // the only cost is promise wrapping.
 export async function bundleAdjust(problem, opts = {}) {
   const { cams, points, obs } = problem;
-  const cx = problem.cx, cy = problem.cy;
+  // cx0, cy0: the image center (the prior of the lens center and the row-time origin); cx, cy start at the given values
+  const cx0 = opts.ppCenter ? opts.ppCenter[0] : problem.cx, cy0 = opts.ppCenter ? opts.ppCenter[1] : problem.cy;
+  let cx = problem.cx, cy = problem.cy, rs = opts.rsStart ?? 0;
+  const ppSig = opts.ppSigma ?? 0.04 * cx0, rsSig = opts.rsSigma ?? 0.05;
   const maxIters = opts.maxIters ?? 25;
   const huber = opts.huberPx ?? 1.5;
   const doK = opts.refineDistortion ?? true;
   const doF = opts.refineF ?? true;
   const doA = opts.refineAspect ?? false; // fy = f * aspect (non-square pixels)
+  const doPP = opts.refinePP ?? false;
+  const doRS = !!(opts.refineRS && problem.camTime);
   const log = opts.log || (() => {});
 
   const nc = cams.length;
@@ -151,7 +167,7 @@ export async function bundleAdjust(problem, opts = {}) {
     }
   }
 
-  const NG = 4;                     // logf, k1, k2, log-aspect
+  const NG = 7;                     // logf, k1, k2, log-aspect, cx, cy, rolling shutter
   const N = nCamParams + NG;
   const camBase = (ci) => baseOfCam[ci];
 
@@ -161,22 +177,48 @@ export async function bundleAdjust(problem, opts = {}) {
   const ptObs = Array.from({ length: np }, () => []);
   for (let o = 0; o < K; o++) ptObs[obs[o].pi].push(o);
 
-  const project = (R, t, p, fv, k1v, k2v, av) => {
-    const x = R[0] * p[0] + R[1] * p[1] + R[2] * p[2] + t[0];
-    const y = R[3] * p[0] + R[4] * p[1] + R[5] * p[2] + t[1];
-    const z = R[6] * p[0] + R[7] * p[1] + R[8] * p[2] + t[2];
+  // camera motion for the rolling shutter: mw[ci] = rotation rate (camera frame,
+  // rad/s), mv[ci] = R * velocity of the camera center (camera frame, units/s)
+  const mw = new Float64Array(nc * 3), mv = new Float64Array(nc * 3);
+  const nbr = doRS ? motionNeighbors(problem.camTime, problem.camSeq, nc, opts.rsMaxDt ?? 1.5) : null;
+  const motion = () => {
+    if (!doRS) return;
+    for (let ci = 0; ci < nc; ci++) {
+      const [a, b] = nbr[ci];
+      if (a < 0) { mw.fill(0, ci * 3, ci * 3 + 3); mv.fill(0, ci * 3, ci * 3 + 3); continue; }
+      const dt = problem.camTime[b] - problem.camTime[a], Ra = cams[a].R, Rb = cams[b].R, R = cams[ci].R;
+      // Rb Ra^T = exp([w dt])
+      const M = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+      for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) M[i * 3 + j] = Rb[i * 3] * Ra[j * 3] + Rb[i * 3 + 1] * Ra[j * 3 + 1] + Rb[i * 3 + 2] * Ra[j * 3 + 2];
+      const w = rotLog(M), Ca = center(cams[a]), Cb = center(cams[b]), vel = [(Cb[0] - Ca[0]) / dt, (Cb[1] - Ca[1]) / dt, (Cb[2] - Ca[2]) / dt];
+      for (let k = 0; k < 3; k++) { mw[ci * 3 + k] = w[k] / dt; mv[ci * 3 + k] = R[k * 3] * vel[0] + R[k * 3 + 1] * vel[1] + R[k * 3 + 2] * vel[2]; }
+    }
+  };
+  const project = (R, t, p, fv, k1v, k2v, av, ob) => {
+    let x = R[0] * p[0] + R[1] * p[1] + R[2] * p[2] + t[0];
+    let y = R[3] * p[0] + R[4] * p[1] + R[5] * p[2] + t[1];
+    let z = R[6] * p[0] + R[7] * p[1] + R[8] * p[2] + t[2];
+    let rsd = null;
+    if (doRS && ob) {
+      // dp_c/drs at this row: r * (w x p_c - R vel), r = (v - cy0) / cy0
+      const r = (ob.v - cy0) / cy0, c = ob.ci * 3, w0 = mw[c], w1 = mw[c + 1], w2 = mw[c + 2];
+      rsd = [r * (w1 * z - w2 * y - mv[c]), r * (w2 * x - w0 * z - mv[c + 1]), r * (w0 * y - w1 * x - mv[c + 2])];
+      x += rs * rsd[0]; y += rs * rsd[1]; z += rs * rsd[2];
+    }
     if (z <= 1e-6) return null;
     const xp = x / z, yp = y / z;
     const r2 = xp * xp + yp * yp;
     const D = 1 + k1v * r2 + k2v * r2 * r2;
-    return { x, y, z, xp, yp, r2, D, u: fv * xp * D + cx, v: fv * av * yp * D + cy };
+    return { x, y, z, xp, yp, r2, D, rsd, u: fv * xp * D + cx, v: fv * av * yp * D + cy };
   };
+  const priorCost = () => (doPP ? 0.5 * ((cx - cx0) ** 2 + (cy - cy0) ** 2) / (ppSig * ppSig) : 0) + (doRS ? 0.5 * rs * rs / (rsSig * rsSig) : 0);
 
   const evalCostRms = (fv, k1v, k2v, av) => {
-    let cost = 0, s = 0, c = 0;
+    motion();
+    let cost = priorCost(), s = 0, c = 0;
     for (let o = 0; o < K; o++) {
       const ob = obs[o];
-      const pr = project(cams[ob.ci].R, cams[ob.ci].t, points[ob.pi], fv, k1v, k2v, av);
+      const pr = project(cams[ob.ci].R, cams[ob.ci].t, points[ob.pi], fv, k1v, k2v, av, ob);
       if (!pr) { cost += huber * 10; continue; }
       const ru = pr.u - ob.u, rv = pr.v - ob.v;
       const e = Math.sqrt(ru * ru + rv * rv);
@@ -194,7 +236,7 @@ export async function bundleAdjust(problem, opts = {}) {
   // per-observation scaled jacobian storage
   const Jp = new Float64Array(K * 6);   // 2x3
   const Jc = new Float64Array(K * 12);  // 2x6 (zero for cam 0)
-  const Jg = new Float64Array(K * 8);   // 2x4
+  const Jg = new Float64Array(K * 2 * NG);   // 2xNG
   const Rres = new Float64Array(K * 2);
   const valid = new Uint8Array(K);
 
@@ -207,12 +249,13 @@ export async function bundleAdjust(problem, opts = {}) {
     if (opts.yieldFn && iter > 0) await opts.yieldFn();
     iters = iter + 1;
     H.fill(0); g.fill(0);
+    motion();
 
     // ---- build per-obs jacobians ----
     for (let o = 0; o < K; o++) {
       const ob = obs[o];
       const cam = cams[ob.ci];
-      const pr = project(cam.R, cam.t, points[ob.pi], f, k1, k2, aspect);
+      const pr = project(cam.R, cam.t, points[ob.pi], f, k1, k2, aspect, ob);
       if (!pr) { valid[o] = 0; continue; }
       valid[o] = 1;
       const ru = pr.u - ob.u, rv = pr.v - ob.v;
@@ -237,6 +280,7 @@ export async function bundleAdjust(problem, opts = {}) {
       }
       // Jc = [Jproj * (-[p_c - t]x) | Jproj]
       if (baseOfCam[ob.ci] >= 0) {
+        // (with a rolling shutter, p_c here includes the row shift: a small error in the jacobian only)
         const px = pr.x - cam.t[0], py = pr.y - cam.t[1], pz = pr.z - cam.t[2];
         // dp_c/dw = -[p]x with p = R*point = p_c - t:
         // (-skew(p)) columns: col0 = (0, -pz, py); col1 = (pz, 0, -px); col2 = (-py, px, 0)
@@ -267,16 +311,25 @@ export async function bundleAdjust(problem, opts = {}) {
       } else {
         for (let k = 0; k < 12; k++) Jc[o * 12 + k] = 0;
       }
-      // globals: [logf, k1, k2, log-aspect]
-      const xd = pr.xp * pr.D, yd = pr.yp * pr.D;
-      Jg[o * 8 + 0] = doF ? sw * f * xd : 0;
-      Jg[o * 8 + 1] = doK ? sw * f * pr.xp * pr.r2 : 0;
-      Jg[o * 8 + 2] = doK ? sw * f * pr.xp * pr.r2 * pr.r2 : 0;
-      Jg[o * 8 + 3] = 0;                                     // du/dloga = 0
-      Jg[o * 8 + 4] = doF ? sw * fy * yd : 0;
-      Jg[o * 8 + 5] = doK ? sw * fy * pr.yp * pr.r2 : 0;
-      Jg[o * 8 + 6] = doK ? sw * fy * pr.yp * pr.r2 * pr.r2 : 0;
-      Jg[o * 8 + 7] = doA ? sw * fy * yd : 0;                // dv/dloga = v - cy
+      // globals: [logf, k1, k2, log-aspect, cx, cy, rs]
+      const xd = pr.xp * pr.D, yd = pr.yp * pr.D, ju = o * 2 * NG, jv = ju + NG;
+      Jg[ju + 0] = doF ? sw * f * xd : 0;
+      Jg[ju + 1] = doK ? sw * f * pr.xp * pr.r2 : 0;
+      Jg[ju + 2] = doK ? sw * f * pr.xp * pr.r2 * pr.r2 : 0;
+      Jg[ju + 3] = 0;                                     // du/dloga = 0
+      Jg[ju + 4] = doPP ? sw : 0;                         // du/dcx
+      Jg[ju + 5] = 0;
+      Jg[jv + 0] = doF ? sw * fy * yd : 0;
+      Jg[jv + 1] = doK ? sw * fy * pr.yp * pr.r2 : 0;
+      Jg[jv + 2] = doK ? sw * fy * pr.yp * pr.r2 * pr.r2 : 0;
+      Jg[jv + 3] = doA ? sw * fy * yd : 0;                // dv/dloga = v - cy
+      Jg[jv + 4] = 0;
+      Jg[jv + 5] = doPP ? sw : 0;                         // dv/dcy
+      if (pr.rsd) {
+        const d = pr.rsd;
+        Jg[ju + 6] = sw * (a00 * d[0] + a01 * d[1] + a02 * d[2]);
+        Jg[jv + 6] = sw * (a10 * d[0] + a11 * d[1] + a12 * d[2]);
+      } else { Jg[ju + 6] = 0; Jg[jv + 6] = 0; }
       Rres[o * 2] = sw * ru;
       Rres[o * 2 + 1] = sw * rv;
     }
@@ -327,10 +380,10 @@ export async function bundleAdjust(problem, opts = {}) {
           for (let b = 0; b < 3; b++)
             wc[a * 3 + b] = Jc[o * 12 + a] * Jp[o * 6 + b] + Jc[o * 12 + 6 + a] * Jp[o * 6 + 3 + b];
         Wc.push(wc);
-        const wg = new Float64Array(12);
-        for (let a = 0; a < 4; a++)
+        const wg = new Float64Array(NG * 3);
+        for (let a = 0; a < NG; a++)
           for (let b = 0; b < 3; b++)
-            wg[a * 3 + b] = Jg[o * 8 + a] * Jp[o * 6 + b] + Jg[o * 8 + 4 + a] * Jp[o * 6 + 3 + b];
+            wg[a * 3 + b] = Jg[o * 2 * NG + a] * Jp[o * 6 + b] + Jg[o * 2 * NG + NG + a] * Jp[o * 6 + 3 + b];
         Wg.push(wg);
       }
 
@@ -345,17 +398,19 @@ export async function bundleAdjust(problem, opts = {}) {
             g[base + a] += Jc[o * 12 + a] * r0 + Jc[o * 12 + 6 + a] * r1;
             for (let b = 0; b < 6; b++)
               H[(base + a) * N + base + b] += Jc[o * 12 + a] * Jc[o * 12 + b] + Jc[o * 12 + 6 + a] * Jc[o * 12 + 6 + b];
-            for (let b = 0; b < 4; b++) {
-              const vAB = Jc[o * 12 + a] * Jg[o * 8 + b] + Jc[o * 12 + 6 + a] * Jg[o * 8 + 4 + b];
+            for (let b = 0; b < NG; b++) {
+              const vAB = Jc[o * 12 + a] * Jg[o * 2 * NG + b] + Jc[o * 12 + 6 + a] * Jg[o * 2 * NG + NG + b];
               H[(base + a) * N + nCamParams + b] += vAB;
               H[(nCamParams + b) * N + base + a] += vAB;
             }
           }
         }
-        for (let a = 0; a < 4; a++) {
-          g[nCamParams + a] += Jg[o * 8 + a] * r0 + Jg[o * 8 + 4 + a] * r1;
-          for (let b = 0; b < 4; b++)
-            H[(nCamParams + a) * N + nCamParams + b] += Jg[o * 8 + a] * Jg[o * 8 + b] + Jg[o * 8 + 4 + a] * Jg[o * 8 + 4 + b];
+        for (let a = 0; a < NG; a++) {
+          const ga = Jg[o * 2 * NG + a], gb = Jg[o * 2 * NG + NG + a];
+          if (!ga && !gb) continue;
+          g[nCamParams + a] += ga * r0 + gb * r1;
+          for (let b = 0; b < NG; b++)
+            H[(nCamParams + a) * N + nCamParams + b] += ga * Jg[o * 2 * NG + b] + gb * Jg[o * 2 * NG + NG + b];
         }
       }
 
@@ -383,18 +438,24 @@ export async function bundleAdjust(problem, opts = {}) {
         const ci = obs[vlist[ii]].ci;
         const bi2 = camBase(ci);
         if (bi2 >= 0) foldG(Wc[ii], 6, bi2);
-        foldG(Wg[ii], 4, nCamParams);
+        foldG(Wg[ii], NG, nCamParams);
         for (let jj = 0; jj < vlist.length; jj++) {
           const cj = obs[vlist[jj]].ci;
           const bj2 = camBase(cj);
           if (bi2 >= 0 && bj2 >= 0) foldH(Wc[ii], 6, bi2, Wc[jj], 6, bj2);
-          if (bi2 >= 0) foldH(Wc[ii], 6, bi2, Wg[jj], 4, nCamParams);
-          if (bj2 >= 0) foldH(Wg[ii], 4, nCamParams, Wc[jj], 6, bj2);
-          foldH(Wg[ii], 4, nCamParams, Wg[jj], 4, nCamParams);
+          if (bi2 >= 0) foldH(Wc[ii], 6, bi2, Wg[jj], NG, nCamParams);
+          if (bj2 >= 0) foldH(Wg[ii], NG, nCamParams, Wc[jj], 6, bj2);
+          foldH(Wg[ii], NG, nCamParams, Wg[jj], NG, nCamParams);
         }
       }
     }
 
+    // weak priors: the lens center near the given center, the readout time near 0
+    if (doPP) {
+      const w = 1 / (ppSig * ppSig), a = nCamParams + 4, b = nCamParams + 5;
+      H[a * N + a] += w; H[b * N + b] += w; g[a] += (cx - cx0) * w; g[b] += (cy - cy0) * w;
+    }
+    if (doRS) { const w = 1 / (rsSig * rsSig), a = nCamParams + 6; H[a * N + a] += w; g[a] += rs * w; }
     // damping + solve
     for (let a = 0; a < N; a++) H[a * N + a] = H[a * N + a] * (1 + lambda) + 1e-9;
     const negg = new Float64Array(N);
@@ -405,7 +466,7 @@ export async function bundleAdjust(problem, opts = {}) {
     // ---- tentative update ----
     const oldCams = cams.map((c) => ({ R: Array.from(c.R), t: c.t.slice() }));
     const oldPts = points.map((p) => p.slice());
-    const oldF = f, oldK1 = k1, oldK2 = k2, oldAspect = aspect;
+    const oldF = f, oldK1 = k1, oldK2 = k2, oldAspect = aspect, oldCx = cx, oldCy = cy, oldRs = rs;
     const oldRigs = [...rigStates.values()].map((st) => ({ st, R: st.R.slice(), t: st.t.slice() }));
 
     for (let ci = 0; ci < nc; ci++) {
@@ -428,6 +489,8 @@ export async function bundleAdjust(problem, opts = {}) {
     if (doF) f = f * Math.exp(delta[nCamParams]);
     if (doK) { k1 += delta[nCamParams + 1]; k2 += delta[nCamParams + 2]; }
     if (doA) aspect = aspect * Math.exp(delta[nCamParams + 3]);
+    if (doPP) { cx += delta[nCamParams + 4]; cy += delta[nCamParams + 5]; }
+    if (doRS) rs = Math.max(-0.1, Math.min(0.1, rs + delta[nCamParams + 6]));
 
     // back-substitute points: dp = -Vinv (gp + W^T dc)  where
     // (W^T dc)_b = sum_obs Jp_b . (Jc dc + Jg dg)   (residual-space form)
@@ -447,9 +510,9 @@ export async function bundleAdjust(problem, opts = {}) {
             q1 += Jc[o * 12 + 6 + a] * delta[base + a];
           }
         }
-        for (let a = 0; a < 4; a++) {
-          q0 += Jg[o * 8 + a] * delta[nCamParams + a];
-          q1 += Jg[o * 8 + 4 + a] * delta[nCamParams + a];
+        for (let a = 0; a < NG; a++) {
+          q0 += Jg[o * 2 * NG + a] * delta[nCamParams + a];
+          q1 += Jg[o * 2 * NG + NG + a] * delta[nCamParams + a];
         }
         r0 += Jp[o * 6] * q0 + Jp[o * 6 + 3] * q1;
         r1 += Jp[o * 6 + 1] * q0 + Jp[o * 6 + 4] * q1;
@@ -471,12 +534,37 @@ export async function bundleAdjust(problem, opts = {}) {
       for (let ci = 0; ci < nc; ci++) { cams[ci].R = oldCams[ci].R; cams[ci].t = oldCams[ci].t; }
       for (let j = 0; j < np; j++) points[j] = oldPts[j];
       for (const o of oldRigs) { o.st.R = o.R; o.st.t = o.t; }
-      f = oldF; k1 = oldK1; k2 = oldK2; aspect = oldAspect;
+      f = oldF; k1 = oldK1; k2 = oldK2; aspect = oldAspect; cx = oldCx; cy = oldCy; rs = oldRs;
       lambda *= 10;
       if (lambda > 1e8) break;
     }
   }
 
   const after = evalCostRms(f, k1, k2, aspect);
-  return { fScale: f / problem.f, f, k1, k2, aspect, rmsBefore: before.rms, rmsAfter: after.rms, iters };
+  return { fScale: f / problem.f, f, k1, k2, aspect, cx, cy, rs, rmsBefore: before.rms, rmsAfter: after.rms, iters };
+}
+
+// neosplat change: helpers for the rolling-shutter motion.
+const center = ({ R, t }) => [0, 1, 2].map((i) => -(R[i] * t[0] + R[3 + i] * t[1] + R[6 + i] * t[2]));
+/** Axis-angle vector of a rotation matrix. */
+function rotLog(M) {
+  const c = Math.max(-1, Math.min(1, (M[0] + M[4] + M[8] - 1) / 2)), a = Math.acos(c);
+  const v = [M[7] - M[5], M[2] - M[6], M[3] - M[1]];
+  const k = a < 1e-6 ? 0.5 : a / (2 * Math.sin(a));
+  return [v[0] * k, v[1] * k, v[2] * k];
+}
+/** For each camera, the two neighbor frames of the same video for the motion
+ *  ([prev, next], or the camera itself on one side; [-1, -1] if it has none). */
+export function motionNeighbors(time, seq, nc, maxDt) {
+  const out = Array.from({ length: nc }, () => [-1, -1]);
+  const groups = new Map();
+  for (let i = 0; i < nc; i++) { const k = seq ? seq[i] : 0; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(i); }
+  for (const list of groups.values()) {
+    list.sort((a, b) => time[a] - time[b]);
+    for (let j = 0; j < list.length; j++) {
+      const i = list[j], p = j > 0 && time[i] - time[list[j - 1]] <= maxDt ? list[j - 1] : -1, n = j + 1 < list.length && time[list[j + 1]] - time[i] <= maxDt ? list[j + 1] : -1;
+      if (p >= 0 && n >= 0) out[i] = [p, n]; else if (p >= 0) out[i] = [p, i]; else if (n >= 0) out[i] = [i, n];
+    }
+  }
+  return out;
 }

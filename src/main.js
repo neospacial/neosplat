@@ -9,7 +9,8 @@ const Q = {
   // Thus fewer frames and steps, the 'walk' pair graph, no second SIFT pass and one final solve trial.
   fast: { px: 640, steps: 3000, more: 3000, tier: 'quick', sh: 0, splats: 150000, frames: 60, sfm: { graph: 'walk', siftRescue: false, finalTrials: 1 }, text: 'Preview: a fast splat on the phone. Use it to check the video.' },
   // PC: accuracy first, time is not important. The Standard solver, up to 300 sharp frames, 1280 px images (300 x 1280 x 720 x 4 bytes = 1.1 GB of training images on the GPU) and 30,000 steps.
-  pc: { px: 1280, steps: 30000, more: 10000, tier: 'standard', sh: 3, splats: 1000000, frames: 300, text: 'PC: the accurate splat, from all videos. Use a computer with a good GPU. It can take 30 minutes or more.' }
+  // The PC also solves the lens center and the rolling shutter (v0.5, tools/ba_errors.mjs).
+  pc: { px: 1280, steps: 30000, more: 10000, tier: 'standard', sh: 3, splats: 1000000, frames: 300, sfm: { refinePP: true, ppSigma: 0.005, refineRS: true }, text: 'PC: the accurate splat, from all videos. Use a computer with a good GPU. It can take 30 minutes or more.' }
 };
 let vids = [], q = Q[P.get('q')] ? P.get('q') : matchMedia('(pointer: coarse)').matches ? 'fast' : 'pc', S = null, run = null, wake = null, nextId = 1, cov = null, lastGap = '';
 const say = (a, b = '') => { $('st').textContent = a; $('sub').textContent = b; };
@@ -168,13 +169,14 @@ $('go').onclick = async () => {
     }
     const a = sets[0], bad = sets.find(v => v.size[0] !== a.size[0] || v.size[1] !== a.size[1]);
     if (bad) throw new Error(`"${bad.name}" is ${bad.size.join(' × ')}, but "${a.name}" is ${a.size.join(' × ')}. Use videos with the same size, direction and lens.`);
-    const files = sets.flatMap(v => v.frames.map(f => ({ source: f.source, name: `v${v.id}_${f.name}` })));
+    const files = sets.flatMap(v => v.frames.map(f => ({ source: f.source, name: `v${v.id}_${f.name}` }))), frameTime = {};
+    for (const v of sets) for (const f of v.frames) frameTime[`v${v.id}_${f.name}`] = { t: f.t, seq: v.id };
     if (files.length < 8) throw new Error('The video is too short. Record 20 seconds or more.');
     const steps = num('steps', o.steps), vw = Math.min(1280, Math.ceil(Math.max(innerWidth, innerHeight) * Math.min(devicePixelRatio, 1.5)));
     if (S) { S.dispose(); S = null; }
     const s = S = createSession({
       maxIters: steps, initTarget: Math.min(60000, num('splats', o.splats) / 2), evalHoldEvery: 1000, nearCull: P.has('near') ? +P.get('near') : 0.25, maxViewW: vw, maxViewH: vw, lowMem: true, gpuChunkMs: 150,
-      sfm: { ...solveTierOpts(o.tier), ...(o.sfm || {}), workers: Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 1)), uiYield: true, pairMinInliers: 100, pairMinInliersAdj: 15 },
+      sfm: { ...solveTierOpts(o.tier), ...(o.sfm || {}), frameTime, workers: Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 1)), uiYield: true, pairMinInliers: 100, pairMinInliersAdj: 15 },
       frames: { featMaxDim: 960, trainMaxDim: num('px', o.px) }, trainer: { shDeg: o.sh, maxSplats: num('splats', o.splats), capMult: 8 }
     });
     if (P.has('log')) s.on('log', log);
