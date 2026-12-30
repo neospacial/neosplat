@@ -29,4 +29,14 @@ check('two heights and top', c.gaps.length === 0 && c.heights && c.top === 6, { 
 const sh = [5, -3, 1], move = ({ R, t }) => ({ R, t: [0, 1, 2].map(i => t[i] - (R[i * 3] * sh[0] + R[i * 3 + 1] * sh[1] + R[i * 3 + 2] * sh[2])) });
 c = coverage(half.map(move), pts.map(p => p.map((v, i) => v + sh[i])));
 check('moved object', c.gaps.includes('left') && !c.gaps.includes('right'), c.gaps);
+// 6. Full circle, but most points are on a wall far behind the object on one side (a room with much texture).
+//    The median of the points is then far from the object. The center must come from the camera view directions.
+const wall = Array.from({ length: 400 }, (_, i) => [-6 + 0.01 * (i % 20), (i / 20 - 10) * 0.3, (i % 7) * 0.2]);
+c = coverage(ring(0, 350, 36, 30), [...pts, ...wall]);
+check('full circle, far wall', c.sides.every(n => n > 0), { sides: c.sides, center: c.center.map(v => +v.toFixed(2)) });
+// 7. A forward capture (cameras on a line, all look the same direction): the view directions do not cross, so the
+//    point median is used. One side only.
+const line = Array.from({ length: 20 }, (_, i) => look([2, -1 + i * 0.1, 0.3]).R).map((R, i) => { const p = [2, -1 + i * 0.1, 0.3], d = [-1, 0, 0]; const z = d, x = [0, -1, 0], y = [0, 0, -1]; const RR = [...x, ...y, ...z]; return { R: RR, t: [0, 1, 2].map(k => -(RR[k * 3] * p[0] + RR[k * 3 + 1] * p[1] + RR[k * 3 + 2] * p[2])) }; });
+c = coverage(line, pts);
+check('forward capture', c.sides.filter(n => n > 0).length <= 2 && Number.isFinite(c.center[0]), { sides: c.sides, center: c.center.map(v => +v.toFixed(2)) });
 if (bad) { console.log(`${bad} failed`); process.exit(1); } else console.log('all passed');

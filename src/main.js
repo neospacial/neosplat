@@ -200,7 +200,7 @@ $('go').onclick = async () => {
     s.on('event', e => { if (run === me && e.kind === 'train-complete') { status(true); release(); } if (run === me && /lost/.test(e.kind || '')) end(new Error('The GPU stopped. Use Preview, and close other apps.')); });
     await s.seed(); ok();
     cov = coverage(s.trainer.camMeta, s.recon.points.map(p => p.X));
-    log(`coverage: sides ${cov.sides.join(' ')} (front first, to the right), top ${cov.top}, height ${cov.elev[0]} to ${cov.elev[1]} deg, gaps: ${cov.gaps.join(', ') || 'none'}`);
+    log(`coverage: sides ${cov.sides.join(' ')} (front first, to the right), top ${cov.top}, height ${cov.elev[0]} to ${cov.elev[1]} deg, center from the ${cov.center.from === 'views' ? 'camera views' : 'point median'}, gaps: ${cov.gaps.join(', ') || 'none'}`);
     guide(cov);
     view(s); $('view').style.visibility = ''; $('acts').hidden = false; $('info').hidden = false; $('info').textContent = me.note;
     me.t2 = performance.now(); step('4 of 4. Train'); s.start(); status();
@@ -276,7 +276,8 @@ function turn(u, a) { const c = Math.cos(a), s = Math.sin(a), k = 1 - c, [x, y, 
 function view(s) {
   const c = s.trainer.camMeta[0], med = k => { const a = s.recon.points.map(p => p.X[k]).sort((x, y) => x - y); return a[a.length >> 1]; };
   let up = [0, 0, 0]; for (const m of s.trainer.camMeta) up = up.map((v, i) => v - m.R[3 + i]); const n = Math.hypot(...up) || 1;
-  C = { R: [...c.R], t: [...c.t], at: [med(0), med(1), med(2)], up: up.map(v => v / n), f: c.f / Math.min(c.w, c.h) };
+  // rotate around the object center of the capture guide (see src/cover.js), else around the point median
+  C = { R: [...c.R], t: [...c.t], at: cov ? [...cov.center] : [med(0), med(1), med(2)], up: up.map(v => v / n), f: c.f / Math.min(c.w, c.h) };
   s.view.attach($('view')); size();
 }
 function size() {
